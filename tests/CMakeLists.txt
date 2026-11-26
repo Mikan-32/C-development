@@ -61,3 +61,5 @@ if(NK_ENABLE_LOCAL_WAV_TESTS)
     nk_add_core_test(test_wav_sensing_replay test_wav_sensing_replay.c wav_sensing_replay nk_replay)
     set_tests_properties(wav_sensing_replay PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 endif()
+
+nk_add_core_test(nk_analysis_quality_check unit/analysis_quality_check.c analysis.quality nk_analysis)
