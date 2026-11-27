@@ -1,4 +1,4 @@
-add_library(nk_analysis STATIC quality.c stage.c metrics.c)
+add_library(nk_analysis STATIC quality.c stage.c metrics.c confidence.c)
 
 target_include_directories(nk_analysis
     PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
