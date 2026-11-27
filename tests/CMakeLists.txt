@@ -63,5 +63,5 @@ if(NK_ENABLE_LOCAL_WAV_TESTS)
 endif()
 
 nk_add_core_test(nk_analysis_quality_check unit/analysis_quality_check.c analysis.quality nk_analysis)
-
 nk_add_core_test(nk_analysis_stage_check unit/analysis_stage_check.c analysis.stage nk_analysis)
+nk_add_core_test(nk_analysis_metrics_check unit/analysis_metrics_check.c analysis.metrics nk_analysis)
