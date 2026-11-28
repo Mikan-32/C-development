@@ -244,10 +244,29 @@ nk_result nk_data_open(nk_data **out_data, const char *path, const void *key, si
     return NK_OK;
 }
 
-nk_result nk_data_create_schema(nk_data *data) {
-    static const char *schema_sql = "BEGIN IMMEDIATE;"
+static nk_result read_schema_version(nk_data *data, int *out_version) {
+    sqlite3_stmt *statement = NULL;
+    if (sqlite3_prepare_v2(data->database, "PRAGMA user_version;", -1, &statement, NULL) !=
+        SQLITE_OK) {
+        set_error(data, sqlite3_errmsg(data->database));
+        return NK_ERROR_DATABASE;
+    }
+    nk_result result = NK_OK;
+    if (sqlite3_step(statement) == SQLITE_ROW) {
+        *out_version = sqlite3_column_int(statement, 0);
+    } else {
+        set_error(data, sqlite3_errmsg(data->database));
+        result = NK_ERROR_DATABASE;
+    }
+    if (sqlite3_finalize(statement) != SQLITE_OK && result == NK_OK) {
+        set_error(data, sqlite3_errmsg(data->database));
+        result = NK_ERROR_DATABASE;
+    }
+    return result;
+}
 
-                                    "CREATE TABLE IF NOT EXISTS consent ("
+nk_result nk_data_create_schema(nk_data *data) {
+    static const char *schema_sql = "CREATE TABLE IF NOT EXISTS consent ("
                                     "id INTEGER PRIMARY KEY,"
                                     "version TEXT NOT NULL,"
                                     "measurement INTEGER NOT NULL,"
@@ -307,10 +326,79 @@ nk_result nk_data_create_schema(nk_data *data) {
                                     ");"
 
                                     "CREATE INDEX IF NOT EXISTS event_session_time "
-                                    "ON event(session_id, t_ms);"
+                                    "ON event(session_id, t_ms);";
 
-                                    "PRAGMA user_version = 1;"
-                                    "COMMIT;";
+    /* reasonsの128はQ07。FAILED・Q07のスコア保存もDB側で防ぐ。 */
+    static const char *night_result_sql =
+        "CREATE TABLE IF NOT EXISTS night_result ( "
+        "session_id INTEGER PRIMARY KEY REFERENCES session(id) ON DELETE CASCADE, "
+        "algo_ver TEXT NOT NULL CHECK(length(algo_ver)>0), "
+        "computed_ms INTEGER NOT NULL CHECK(computed_ms>=0), "
+        "quality TEXT NOT NULL CHECK(quality IN ('OK','INSUFFICIENT','FAILED')), "
+        "reasons INTEGER NOT NULL DEFAULT 0 CHECK(reasons>=0), "
+        "confidence TEXT CHECK(confidence IN ('HIGH','MED','LOW')), "
+        "stage_confidence TEXT CHECK(stage_confidence IN ('MED','LOW')), "
+        "valid_min REAL NOT NULL CHECK(valid_min>=0), "
+        "tib_min REAL NOT NULL CHECK(tib_min>=0), "
+        "tst_min REAL CHECK(tst_min>=0), "
+        "sol_min REAL CHECK(sol_min>=0), "
+        "waso_min REAL CHECK(waso_min>=0), "
+        "awakenings INTEGER CHECK(awakenings>=0), "
+        "se REAL CHECK(se>=0 AND se<=1), "
+        "onset_ms INTEGER CHECK(onset_ms>=0), "
+        "final_wake_ms INTEGER CHECK(final_wake_ms>=0), "
+        "deep_min REAL CHECK(deep_min>=0), "
+        "light_min REAL CHECK(light_min>=0), "
+        "wake_min REAL CHECK(wake_min>=0), "
+        "unknown_min REAL NOT NULL CHECK(unknown_min>=0), "
+        "turns INTEGER CHECK(turns>=0), "
+        "snore_min REAL CHECK(snore_min>=0), "
+        "breath_bpm REAL CHECK(breath_bpm>0), "
+        "score INTEGER CHECK(score>=0 AND score<=100), "
+        "score_parts TEXT CHECK(score_parts IS NULL OR "
+        "(json_valid(score_parts) AND json_type(score_parts)='object')), "
+        "score_reference_only INTEGER NOT NULL DEFAULT 0 CHECK(score_reference_only IN (0,1)), "
+        "hypnogram BLOB CHECK(hypnogram IS NULL OR "
+        "(typeof(hypnogram)='blob' AND length(hypnogram)<=1680)), "
+        "mood INTEGER CHECK(mood>=1 AND mood<=3), "
+        "CHECK((onset_ms IS NULL)=(final_wake_ms IS NULL)), "
+        "CHECK(final_wake_ms>=onset_ms), "
+        "CHECK(quality!='FAILED' OR (score IS NULL AND hypnogram IS NULL)), "
+        "CHECK((reasons & 128)=0 OR score IS NULL), "
+        "CHECK((score IS NULL AND score_parts IS NULL AND score_reference_only=0) OR "
+        "(score IS NOT NULL AND score_parts IS NOT NULL)), "
+        "CHECK(score IS NULL OR score_reference_only=(quality='INSUFFICIENT')) "
+        "); "
+        "CREATE INDEX IF NOT EXISTS night_result_version ON "
+        "night_result(algo_ver,computed_ms); ";
+
+    static const char *feedback_sql =
+        "CREATE TABLE IF NOT EXISTS feedback ( "
+        "id INTEGER PRIMARY KEY, "
+        "session_id INTEGER NOT NULL REFERENCES session(id) ON DELETE CASCADE, "
+        "night_date TEXT NOT NULL, "
+        "rule_id TEXT NOT NULL CHECK(rule_id IN "
+        "('FB-01','FB-02','FB-03','FB-04','FB-05','FB-06','FB-07', "
+        "'FB-08','FB-09','FB-10','FB-11','FB-12','FB-13')), "
+        "variant INTEGER NOT NULL DEFAULT 0 CHECK(variant>=0 AND variant<=3), "
+        "algo_ver TEXT NOT NULL CHECK(length(algo_ver)>0), "
+        "generated_ms INTEGER NOT NULL CHECK(generated_ms>=0), "
+        "values_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(values_json) AND "
+        "json_type(values_json)='object'), "
+        "message_json TEXT NOT NULL CHECK(json_valid(message_json) AND "
+        "json_type(message_json)='object'), "
+        "action_json TEXT CHECK(action_json IS NULL OR "
+        "(json_valid(action_json) AND json_type(action_json)='object')), "
+        "is_fallback INTEGER NOT NULL DEFAULT 0 CHECK(is_fallback IN (0,1)), "
+        "shown_ms INTEGER CHECK(shown_ms>=0), "
+        "closed_ms INTEGER CHECK(closed_ms>=0), "
+        "applied_ms INTEGER CHECK(applied_ms>=0), "
+        "CHECK((rule_id='FB-11' AND variant BETWEEN 1 AND 3) OR "
+        "(rule_id!='FB-11' AND variant=0)), "
+        "CHECK(is_fallback=0 OR rule_id='FB-09'), "
+        "UNIQUE(session_id,rule_id) "
+        "); "
+        "CREATE INDEX IF NOT EXISTS feedback_rule_shown ON feedback(rule_id,shown_ms); ";
 
     nk_result result;
 
@@ -318,21 +406,42 @@ nk_result nk_data_create_schema(nk_data *data) {
         return NK_ERROR_ARGUMENT;
     }
 
-    result = execute_sql(data, schema_sql);
+    if (sqlite3_get_autocommit(data->database) == 0) {
+        set_error(data, "Schema creation requires its own transaction");
+        return NK_ERROR_DATABASE;
+    }
+    result = execute_sql(data, "BEGIN IMMEDIATE;");
+    if (result != NK_OK) {
+        return result;
+    }
+
+    int version = 0;
+    result = read_schema_version(data, &version);
+    if (result == NK_OK && (version < 0 || version > 2)) {
+        set_error(data, "Unsupported database schema version");
+        result = NK_ERROR_FORMAT;
+    }
+    if (result == NK_OK) {
+        result = execute_sql(data, schema_sql);
+    }
+    if (result == NK_OK) {
+        result = execute_sql(data, night_result_sql);
+    }
+    if (result == NK_OK) {
+        result = execute_sql(data, feedback_sql);
+    }
+    if (result == NK_OK) {
+        result = execute_sql(data, "PRAGMA user_version = 2; COMMIT;");
+    }
 
     if (result != NK_OK) {
         char original_error[NK_DATA_ERROR_SIZE];
         int rollback_result;
 
-        /*
-         * 同じサイズの配列へ、元のエラーをそのまま退避する。
-         */
+        /* 同じサイズの配列へ、元のエラーをそのまま退避する。 */
         memcpy(original_error, data->last_error, sizeof(original_error));
 
-        /*
-         * トランザクションが残っていない場合、
-         * ROLLBACKは不要。元のエラーをそのまま返す。
-         */
+        /* トランザクションが残っていなければ、元のエラーをそのまま返す。 */
         if (sqlite3_get_autocommit(data->database) != 0) {
             return result;
         }
@@ -341,9 +450,8 @@ nk_result nk_data_create_schema(nk_data *data) {
 
         if (rollback_result != SQLITE_OK) {
             /*
-             * ROLLBACKも失敗したことと、元のエラーを記録する。
-             * 長いメッセージの切り詰めを許容するため、
-             * snprintfの文字数は使用しない。
+             * 元のエラーとROLLBACKの失敗を記録する。
+             * 診断文の切り詰めを許容するため、snprintfの文字数は使用しない。
              */
             (void)snprintf(data->last_error, sizeof(data->last_error),
                            "Rollback failed (%s); original: %.160s",
@@ -426,9 +534,7 @@ nk_result nk_data_consent_set(nk_data *data, const nk_consent_record *consent) {
         return NK_ERROR_DATABASE;
     }
 
-    /*
-     * 保存成功時は、後片付けの結果も確認する。
-     */
+    /* 保存成功時は、後片付けの結果も確認する。 */
     result = sqlite3_finalize(statement);
 
     if (result != SQLITE_OK) {

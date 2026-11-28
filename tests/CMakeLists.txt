@@ -74,3 +74,4 @@ nk_add_core_test(nk_feedback_selection_check unit/feedback_selection_check.c fee
 nk_add_core_test(nk_feedback_render_check unit/feedback_render_check.c feedback.render nk_feedback)
 nk_add_core_test(nk_feedback_advice_check unit/feedback_advice_check.c feedback.advice nk_feedback)
 nk_add_core_test(nk_feedback_observations_check unit/feedback_observations_check.c feedback.observations nk_feedback)
+nk_add_core_test(nk_analysis_schema_check unit/data/test_analysis_schema.c data.analysis_schema nk_data)

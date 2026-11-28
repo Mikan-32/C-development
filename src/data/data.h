@@ -149,7 +149,10 @@ typedef struct nk_event_record {
 nk_result nk_data_open(nk_data **out_data, const char *path, const void *key, size_t key_size);
 
 /*
- * 必要なテーブルを作成する。
+ * 必要なテーブルを作成し、DBの版0・1を版2へ更新する。版2では繰り返し呼べる。
+ * この接続を所有するスレッドで、トランザクション外から呼ぶ。
+ * 既存の計測記録を保持し、移行失敗時は変更をロールバックする。
+ * 未対応の版はNK_ERROR_FORMAT。呼び出し側のトランザクションは終了させない。
  */
 nk_result nk_data_create_schema(nk_data *data);
 
