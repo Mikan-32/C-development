@@ -2,6 +2,7 @@
 
 #include "data_measurement.h"
 #include "data_night_result.h"
+#include "data_onset_history.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -11,6 +12,7 @@
 
 _Static_assert(sizeof(NK_APP_ALGO_VER) <= NK_NIGHT_ALGO_CAPACITY, "Algorithm version is too long");
 _Static_assert(NK_ANALYSIS_STAGE_CAPACITY <= NK_NIGHT_STAGE_CAPACITY, "Stage storage is too small");
+_Static_assert(NK_SCORE_HISTORY_DAYS == NK_DATA_ONSET_HISTORY_DAYS, "History lengths differ");
 
 static double clock_minutes(int64_t timestamp, int tz_min) {
     /* 先に日単位の余りを取り、UTCミリ秒とタイムゾーン加算のオーバーフローを避ける。 */
@@ -58,7 +60,9 @@ static nk_result score_json(const nk_analysis_score_result *score, char *json, s
 }
 
 static nk_result calculate(const nk_data_measurement *measurement,
-                           const nk_app_analysis_options *options, nk_app_night_analysis *result) {
+                           const nk_app_analysis_options *options,
+                           const nk_data_onset_day history[NK_DATA_ONSET_HISTORY_DAYS],
+                           nk_app_night_analysis *result) {
     nk_analysis_quality_input input = {.start_ms = measurement->start_ms,
                                        .end_ms = measurement->end_ms,
                                        .mic_used = measurement->mic_used,
@@ -77,7 +81,16 @@ static nk_result calculate(const nk_data_measurement *measurement,
     }
     nk_analysis_score_context context = nk_analysis_score_default_context();
     context.target_sleep_min = measurement->target_sleep_min;
-    memcpy(context.history, options->history, sizeof(context.history));
+    for (size_t i = 0; i < NK_SCORE_HISTORY_DAYS; ++i) {
+        nk_analysis_quality quality = NK_ANALYSIS_QUALITY_FAILED;
+        if (strcmp(history[i].quality, "OK") == 0) {
+            quality = NK_ANALYSIS_QUALITY_OK;
+        } else if (strcmp(history[i].quality, "INSUFFICIENT") == 0) {
+            quality = NK_ANALYSIS_QUALITY_INSUFFICIENT;
+        }
+        context.history[i] = (nk_analysis_score_history_night){
+            .quality = quality, .onset_clock_min = history[i].onset_clock_min};
+    }
     if (result->metrics.has_sleep_interval) {
         context.onset_clock_min =
             (nk_optional_double){1, clock_minutes(result->metrics.onset_ms, measurement->tz_min)};
@@ -156,7 +169,11 @@ nk_result nk_app_analyze_night(nk_data *data, int64_t session_id,
     } else if (measurement->target_sleep_min < 360 || measurement->target_sleep_min > 540) {
         status = NK_ERROR_FORMAT;
     } else {
-        status = calculate(measurement, options, &result);
+        nk_data_onset_day history[NK_DATA_ONSET_HISTORY_DAYS];
+        status = nk_data_onset_history_get(data, session_id, NK_APP_ALGO_VER, history);
+        if (status == NK_OK) {
+            status = calculate(measurement, options, history, &result);
+        }
         if (status == NK_OK) {
             status = save_result(data, measurement, options, &result);
         }

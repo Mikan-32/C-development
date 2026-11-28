@@ -139,17 +139,30 @@ static void test_audio_features_and_no_sleep(void) {
 }
 
 static void test_history_uses_local_onset_and_rejects_unknown_placement(void) {
-    sql("UPDATE session SET tz_min=-60,placement='SKIP' WHERE id=1;");
-    for (size_t i = 0; i < 3; ++i) {
-        options.history[i] = (nk_analysis_score_history_night){.quality = NK_ANALYSIS_QUALITY_OK,
-                                                               .onset_clock_min = {1, 1380.0}};
-    }
+    sql("UPDATE session SET start_ms=1768003200000,end_ms=1768028400000,"
+        "night_date='2026-01-10',tz_min=-60,placement='SKIP' WHERE id=1;"
+        "WITH RECURSIVE nights(ago) AS (VALUES(1) UNION ALL SELECT ago+1 FROM nights WHERE ago<3) "
+        "INSERT INTO session(id,start_ms,end_ms,tz_min,target_sleep_min,mic_used,light_used,"
+        "night_date,end_reason,app_ver,algo_ver) "
+        "SELECT 100+ago,1768003200000-ago*86400000,1768028400000-ago*86400000,"
+        "-60,420,0,0,date('2026-01-10',printf('-%d day',ago)),'USER_STOP','test','test' FROM "
+        "nights;"
+        "INSERT INTO night_result(session_id,algo_ver,computed_ms,quality,valid_min,tib_min,"
+        "unknown_min,onset_ms,final_wake_ms) SELECT "
+        "id,'0.1.0',end_ms+1,'OK',420,420,0,start_ms,end_ms "
+        "FROM session WHERE id>=101;");
+    options.computed_ms = INT64_C(1768028400001);
     analyze();
     TEST_ASSERT_EQUAL_INT(100, result.score.usable_weight);
     TEST_ASSERT_TRUE(result.score.parts[NK_SCORE_PART_REGULARITY].has_value);
     TEST_ASSERT_TRUE(fabs(result.score.parts[NK_SCORE_PART_REGULARITY].value - 15.0) < 1e-9);
     TEST_ASSERT_EQUAL_STRING("MED", stored.confidence);
     TEST_ASSERT_NOT_NULL(strstr(stored.score_parts, "\"regularity\":15.00"));
+    sql("UPDATE night_result SET algo_ver='old' WHERE session_id>=101;");
+    ++options.computed_ms;
+    analyze();
+    TEST_ASSERT_EQUAL_INT(85, result.score.usable_weight);
+    TEST_ASSERT_FALSE(result.score.parts[NK_SCORE_PART_REGULARITY].has_value);
 }
 
 static void test_reanalysis_keeps_mood_and_stale_output_unchanged(void) {

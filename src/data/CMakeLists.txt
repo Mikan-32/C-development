@@ -5,6 +5,7 @@ add_library(nk_data STATIC
     data_feedback.c
     data_measurement.c
     data_management.c
+    data_onset_history.c
     data_consent.c
     data_session.c
     nk_db.c

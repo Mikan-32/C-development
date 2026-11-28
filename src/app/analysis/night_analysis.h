@@ -11,7 +11,6 @@ typedef struct nk_app_analysis_options {
     int64_t computed_ms;
     int acc_start_failed;
     int analysis_error;
-    nk_analysis_score_history_night history[NK_SCORE_HISTORY_DAYS];
 } nk_app_analysis_options;
 
 typedef struct nk_app_night_analysis {
@@ -27,7 +26,7 @@ typedef struct nk_app_night_analysis {
  * 呼び出し側は、接続を所有するスレッドで保存完了後に呼ぶ。同期処理のためUIから直接呼ばない。
  * optionsは必須。computed_msは呼び出し側が渡すUTCミリ秒で、計測終了以降にする。
  * 失敗フラグは信頼できる情報がある場合だけ1。end_reason=ERRORからは推測しない。
- * history[0]は前日、[6]は7日前。未記録はonset_clock_min.has_value=0にする。
+ * 起床日より前の7日分をDBから読み、同じ分析版の履歴で規則性を計算する。
  * 目標時間は計測時のtarget_sleep_min（360〜540）、設置OKはplacement="OK"から読む。
  * 入力は呼び出し中だけ借用する。出力は呼び出し側が所有し、解放は不要。
  * 成功時だけout_resultを更新する。品質がFAILEDでも、判定・保存成功ならNK_OK。
