@@ -8,6 +8,7 @@ add_library(nk_data STATIC
     data_onset_history.c
     data_consent.c
     data_session.c
+    data_night_history.c
     nk_db.c
 )
 target_include_directories(nk_data PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
