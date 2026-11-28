@@ -112,6 +112,7 @@ add_subdirectory(src/common)
 # data：データベース（SQLite）と同意・睡眠記録。画面を使わないので Android 版でもビルドする
 add_subdirectory(src/data)
 add_subdirectory(src/analysis)
+add_subdirectory(src/feedback)
 add_subdirectory(src/sensing)
 add_subdirectory(src/session)
 if(NOT ANDROID AND NK_BUILD_PC_UI)
