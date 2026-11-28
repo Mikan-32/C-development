@@ -70,3 +70,4 @@ nk_add_core_test(nk_analysis_score_check unit/analysis_score_check.c analysis.sc
 nk_add_core_test(nk_analysis_audio_metrics_check unit/analysis_audio_metrics_check.c analysis.audio_metrics nk_analysis)
 nk_add_core_test(nk_feedback_templates_check unit/feedback_templates_check.c feedback.templates nk_feedback)
 nk_add_core_test(nk_feedback_rules_check unit/feedback_rules_check.c feedback.rules nk_feedback)
+nk_add_core_test(nk_feedback_selection_check unit/feedback_selection_check.c feedback.selection nk_feedback)
