@@ -1,6 +1,7 @@
 include("${PROJECT_SOURCE_DIR}/cmake/SqlCipher.cmake")
 add_library(nk_data STATIC
     data.c
+    data_night_result.c
     data_management.c
     data_consent.c
     data_session.c
