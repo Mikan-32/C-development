@@ -72,3 +72,4 @@ nk_add_core_test(nk_feedback_templates_check unit/feedback_templates_check.c fee
 nk_add_core_test(nk_feedback_rules_check unit/feedback_rules_check.c feedback.rules nk_feedback)
 nk_add_core_test(nk_feedback_selection_check unit/feedback_selection_check.c feedback.selection nk_feedback)
 nk_add_core_test(nk_feedback_render_check unit/feedback_render_check.c feedback.render nk_feedback)
+nk_add_core_test(nk_feedback_advice_check unit/feedback_advice_check.c feedback.advice nk_feedback)
