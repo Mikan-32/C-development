@@ -147,6 +147,7 @@ if(ANDROID)
         platform/android/c/android_accel.c
         platform/android/c/android_recording.c
         platform/android/c/android_saved_report.c
+        platform/android/c/android_analysis.c
     )
 
     target_link_libraries(main PRIVATE
@@ -155,6 +156,7 @@ if(ANDROID)
         nk_session
         nk_sensing
         nk_options
+        nk_app_analysis
         android
         log
     )
