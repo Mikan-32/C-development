@@ -11,7 +11,8 @@ typedef struct nk_app_feedback_request {
     nk_optional_int curtain_before_alarm;
     nk_optional_double alarm_clock_min;
     nk_optional_int automode_on;
-    nk_feedback_selection_context selection;
+    int tz_min;
+    int evidence_changed[NK_FB_RULE_COUNT + 1];
 } nk_app_feedback_request;
 
 typedef struct nk_app_generated_feedback {
@@ -23,7 +24,8 @@ typedef struct nk_app_generated_feedback {
 /*
  * 履歴を読み、判定・選択・文章生成・一括保存する。設定変更と表示履歴の更新は行わない。
  * target_sleep_minは現在の目標360〜540分。未取得の設定はhas_value=0。
- * selectionの記録夜数はDBの値を使う。操作履歴・根拠変化は確認済みの値を渡す。
+ * 操作履歴と記録夜数はDBから読む。tz_minは評価時点のUTCとの差（-840〜840分）。
+ * evidence_changedは根拠の変化を確認できた規則だけ1。添字0は0にする。
  * 文面の根拠が足りない候補は選択から外す。一般案内は記録日数が3日以上の場合に使う。
  * 保存JSONのvalues_json.selected=trueが今回の採用行。home・list_indexも同じJSONに保存する。
  * 不採用となった以前の行はselected=falseとなり、本文と操作履歴を保持する。

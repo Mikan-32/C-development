@@ -129,7 +129,16 @@ static void test_empty_selection_keeps_operation_history(void) {
                                                        request.generated_ms + 2));
     release_output();
     for (int i = 1; i <= NK_FB_RULE_COUNT; ++i) {
-        request.selection.history[i].closed_days_ago = (nk_optional_int){1, 0};
+        char command[512];
+        int size = snprintf(
+            command, sizeof(command),
+            "INSERT INTO feedback(session_id,night_date,rule_id,variant,algo_ver,generated_ms,"
+            "message_json,shown_ms,closed_ms) SELECT id,night_date,'FB-%02d',%d,'0.1.0',"
+            "end_ms+1,'{}',end_ms+2,end_ms+3 FROM session WHERE id=1 "
+            "ON CONFLICT(session_id,rule_id) DO UPDATE SET closed_ms=excluded.closed_ms;",
+            i, i == 11 ? 1 : 0);
+        TEST_ASSERT_TRUE(size > 0 && (size_t)size < sizeof(command));
+        sql(command);
     }
     request.generated_ms += 10;
     generate();
@@ -283,6 +292,27 @@ static void test_invalid_requests_leave_output_empty(void) {
     TEST_ASSERT_EQUAL_INT64(0, scalar("SELECT COUNT(*) FROM feedback;"));
 }
 
+static void test_database_history_controls_regeneration(void) {
+    generate();
+    TEST_ASSERT_EQUAL_INT(
+        NK_OK, nk_data_feedback_mark(data, 1, 3, NK_DATA_FEEDBACK_SHOWN, request.generated_ms + 1));
+    release_output();
+    request.generated_ms += 2;
+    generate();
+    TEST_ASSERT_EQUAL_INT(NK_FB_RULE_11, output->selection.home.rule);
+    release_output();
+    request.generated_ms += INT64_C(3) * 86400000;
+    generate();
+    TEST_ASSERT_EQUAL_INT(NK_FB_RULE_03, output->selection.home.rule);
+}
+
+static void test_old_measurements_age_out_of_seven_day_rules(void) {
+    request.generated_ms += INT64_C(8) * 86400000;
+    generate();
+    TEST_ASSERT_EQUAL_INT(NK_FB_RULE_09, output->selection.home.rule);
+    TEST_ASSERT_TRUE(output->selection.home.is_fallback);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_generate_select_and_save);
@@ -295,5 +325,7 @@ int main(void) {
     RUN_TEST(test_missing_name_candidate_is_not_selected);
     RUN_TEST(test_metadata_capacity_failure_rolls_back);
     RUN_TEST(test_invalid_requests_leave_output_empty);
+    RUN_TEST(test_database_history_controls_regeneration);
+    RUN_TEST(test_old_measurements_age_out_of_seven_day_rules);
     return UNITY_END();
 }

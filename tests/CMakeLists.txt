@@ -83,3 +83,4 @@ nk_add_core_test(nk_onset_history_check unit/data/test_onset_history.c data.onse
 nk_add_core_test(nk_night_history_check unit/data/test_night_history.c data.night_history nk_data)
 nk_add_core_test(nk_app_feedback_inputs_check unit/app_feedback_inputs_check.c app.feedback_inputs nk_app_analysis)
 nk_add_core_test(nk_app_feedback_generate_check unit/app_feedback_generate_check.c app.feedback_generate nk_app_analysis)
+nk_add_core_test(nk_app_feedback_history_check unit/app_feedback_history_check.c app.feedback_history nk_app_analysis)git diff --check

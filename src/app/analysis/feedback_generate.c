@@ -1,8 +1,10 @@
 #include "feedback_generate.h"
 
 #include "data_feedback.h"
+#include "feedback_history.h"
 #include "night_analysis.h"
 
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -123,7 +125,25 @@ nk_result nk_app_generate_feedback(nk_data *data, int64_t session_id,
     if (result != NK_OK) {
         goto cleanup;
     }
-    nk_feedback_rule_input rules_input = {.nights = inputs->nights,
+
+    nk_app_feedback_history operation_history;
+    result = nk_app_load_feedback_history(data, request->generated_ms, request->tz_min,
+                                          history->anchor_date, inputs->recorded_nights,
+                                          request->evidence_changed, &operation_history);
+    if (result != NK_OK) {
+        goto cleanup;
+    }
+    nk_feedback_night nights[NK_FB_NIGHT_CAPACITY];
+    memcpy(nights, inputs->nights, sizeof(nights));
+    for (size_t i = 0; i < inputs->night_count; ++i) {
+        if (nights[i].days_ago > INT_MAX - operation_history.day_offset) {
+            result = NK_ERROR_FORMAT;
+            goto cleanup;
+        }
+        nights[i].days_ago += operation_history.day_offset;
+    }
+
+    nk_feedback_rule_input rules_input = {.nights = nights,
                                           .night_count = inputs->night_count,
                                           .target_sleep_min = request->target_sleep_min,
                                           .curtain_connected = request->curtain_connected,
@@ -136,6 +156,9 @@ nk_result nk_app_generate_feedback(nk_data *data, int64_t session_id,
     nk_feedback_advice_context context = {.alarm_clock_min = request->alarm_clock_min,
                                           .automode_on = request->automode_on};
     memcpy(context.nights, inputs->details, sizeof(context.nights));
+    for (size_t i = 0; i < inputs->night_count; ++i) {
+        context.nights[i].days_ago = nights[i].days_ago;
+    }
     for (int rule = 1; rule <= NK_FB_RULE_COUNT; ++rule) {
         if (!rules.matched[rule]) {
             continue;
@@ -151,8 +174,7 @@ nk_result nk_app_generate_feedback(nk_data *data, int64_t session_id,
             goto cleanup;
         }
     }
-    nk_feedback_selection_context selection = request->selection;
-    selection.recorded_nights = inputs->recorded_nights;
+    nk_feedback_selection_context selection = operation_history.selection;
     result = nk_feedback_select(&rules, &selection, &output->selection);
     if (result != NK_OK) {
         goto cleanup;
