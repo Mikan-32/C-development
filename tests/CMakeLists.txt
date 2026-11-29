@@ -139,3 +139,27 @@ nk_add_core_test(
     app.reanalysis
     nk_app_analysis
 )
+
+# Python参照実装・固定期待値・C版の分析と保存結果を比較する。
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+
+add_executable(nk_analysis_golden_check unit/analysis_golden_check.c)
+target_link_libraries(nk_analysis_golden_check PRIVATE nk_options nk_app_analysis)
+
+add_test(
+    NAME analysis.golden
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/eval/check_analysis_golden.py"
+            --runner $<TARGET_FILE:nk_analysis_golden_check>
+            --golden-dir "${CMAKE_CURRENT_SOURCE_DIR}/golden/analysis"
+            --report "${CMAKE_CURRENT_BINARY_DIR}/analysis-golden-results.json"
+)
+
+add_test(
+    NAME analysis.golden_comparator
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/eval/check_analysis_golden.py"
+            --self-test
+)
+
+set_tests_properties(analysis.golden PROPERTIES TIMEOUT 180)
