@@ -53,6 +53,16 @@ endif()
 # 外部ライブラリ（third_party に submodule を追加したら有効にする）
 # 注意点は third_party/README.md を参照
 # ------------------------------------------------------------------
+if(ANDROID)
+    set(NK_ANDROID_OPENSSL_DIR
+        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/prebuilt/openssl/3.5.9/android-${ANDROID_ABI}/release")
+    set(OPENSSL_ROOT_DIR "${NK_ANDROID_OPENSSL_DIR}" CACHE PATH "" FORCE)
+    set(OPENSSL_INCLUDE_DIR "${NK_ANDROID_OPENSSL_DIR}/include" CACHE PATH "" FORCE)
+    set(OPENSSL_CRYPTO_LIBRARY "${NK_ANDROID_OPENSSL_DIR}/lib/libcrypto.a" CACHE FILEPATH "" FORCE)
+    set(OPENSSL_SSL_LIBRARY "${NK_ANDROID_OPENSSL_DIR}/lib/libssl.a" CACHE FILEPATH "" FORCE)
+    list(APPEND CMAKE_FIND_ROOT_PATH "${NK_ANDROID_OPENSSL_DIR}")
+endif()
+
 find_package(OpenSSL QUIET)
 find_package(CURL QUIET)
 if(NOT CURL_FOUND AND EXISTS "${PROJECT_SOURCE_DIR}/third_party/curl/CMakeLists.txt")

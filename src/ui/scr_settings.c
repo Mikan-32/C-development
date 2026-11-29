@@ -8,6 +8,7 @@
 #include <string.h>
 
 static bool s_curtain_ready = false;
+static bool s_auto_mode_enabled = false;
 static lv_timer_t *s_poll_timer = NULL;
 static nk_curtain_op_state s_last_rendered_op = NK_CURTAIN_OP_IDLE;
 static nk_curtain_conn_state s_last_rendered_conn = NK_CURTAIN_CONN_DISCONNECTED;
@@ -180,7 +181,6 @@ static void open_time_picker(bool is_open_time) {
     nk_text(panel, is_open_time ? "開ける時刻を設定" : "閉める時刻を設定", NK_FS_TITLE, true,
             NK_INK);
 
-    /* 時の調整行 */
     lv_obj_t *h_row = nk_box(panel, LV_FLEX_FLOW_ROW);
     lv_obj_t *h_minus = nk_button(h_row, "-1時間", false);
     lv_obj_set_width(h_minus, 84);
@@ -194,7 +194,6 @@ static void open_time_picker(bool is_open_time) {
     lv_obj_set_height(h_plus, 40);
     lv_obj_add_event_cb(h_plus, on_hour_step_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)1);
 
-    /* 分の調整行（1分単位と5分単位の両方を用意） */
     lv_obj_t *m_row = nk_box(panel, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(m_row, 4, 0);
 
@@ -222,7 +221,6 @@ static void open_time_picker(bool is_open_time) {
 
     refresh_time_picker_labels();
 
-    /* 保存・キャンセルボタン */
     lv_obj_t *act = nk_box(panel, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(act, 10, 0);
     lv_obj_t *cancel_btn = nk_button(act, "キャンセル", false);
@@ -334,6 +332,27 @@ static void on_repeat_weekdays(lv_event_t *e) {
     nk_ui_open(NK_UI_BEDROOM);
 }
 
+static void on_toggle_automode_clicked(lv_event_t *e) {
+    (void)e;
+    s_auto_mode_enabled = !s_auto_mode_enabled;
+    nk_ui_open(NK_UI_BEDROOM);
+}
+
+static int SDLCALL auto_retry_test_worker(void *userdata) {
+    (void)userdata;
+    (void)nk_curtain_execute_scheduled(true, true);
+    return 0;
+}
+
+static void on_run_auto_retry_test(lv_event_t *e) {
+    (void)e;
+    SDL_Thread *th = SDL_CreateThread(auto_retry_test_worker, "nk-auto-retry", NULL);
+    if (th != NULL) {
+        SDL_DetachThread(th);
+    }
+    nk_ui_open(NK_UI_BEDROOM);
+}
+
 /* カーテンの開き具合の図：窓の両側から、閉じている分だけ布をかける */
 static void curtain_picture(lv_obj_t *parent, int32_t open_pct) {
     const int32_t w = 112;
@@ -441,7 +460,7 @@ void nk_build_bedroom(lv_obj_t *page) {
     nk_text(words, chk_buf, NK_FS_SMALL, false, NK_INK_2);
     nk_wrap_text(words, "（0%：全部閉／100%：全開）", NK_FS_CAPTION, false, NK_INK_3);
 
-    /* 3 操作（依頼中は二重送信防止のため無効化：UX-5 2章） */
+    /* 3 操作 */
     bool is_pending = (snap.op_state == NK_CURTAIN_OP_PENDING);
     lv_obj_t *ops = nk_card(page);
     lv_obj_set_style_pad_row(ops, 12, 0);
@@ -484,7 +503,7 @@ void nk_build_bedroom(lv_obj_t *page) {
     nk_text(scale, "離したときに命令を送ります", NK_FS_CAPTION, false, NK_INK_3);
     nk_text(scale, "100%", NK_FS_CAPTION, false, NK_INK_3);
 
-    /* 4 結果の行（nk_op_result：依頼中・成功・失敗・未確認の 4 状態） */
+    /* 4 結果の行 */
     lv_obj_t *result = nk_card(page);
     nk_text(result, "直近の結果", NK_FS_CAPTION, false, NK_INK_3);
     lv_obj_t *done = nk_box(result, LV_FLEX_FLOW_ROW);
@@ -519,7 +538,7 @@ void nk_build_bedroom(lv_obj_t *page) {
         nk_text(done, "まだ操作していません", NK_FS_BODY, false, NK_INK_2);
     }
 
-    /* 5 予約（時刻部分をタップして時刻設定ピッカーを開く） */
+    /* 5 予約 */
     lv_obj_t *plan = nk_card(page);
     lv_obj_set_style_pad_row(plan, 10, 0);
     nk_card_title(plan, "予約", "時刻を押して変更");
@@ -542,21 +561,29 @@ void nk_build_bedroom(lv_obj_t *page) {
     lv_obj_set_clickable(chip_wd, true);
     lv_obj_add_event_cb(chip_wd, on_repeat_weekdays, LV_EVENT_CLICKED, NULL);
 
-    /* 6 自動モード（オフのときは説明と「有効にする」） */
+    /* 6 自動モード（TM-04 No.6 の 15秒後・60秒後再試行テストボタン付き） */
     lv_obj_t *mode = nk_card(page);
     lv_obj_t *mode_head = nk_box(mode, LV_FLEX_FLOW_ROW);
     nk_text(mode_head, "自動モード", NK_FS_TITLE, true, NK_INK);
-    nk_pill(mode_head, "オフ", NK_INK_3, false);
+    nk_pill(mode_head, s_auto_mode_enabled ? "有効" : "オフ",
+            s_auto_mode_enabled ? NK_GOOD : NK_INK_3, false);
     lv_obj_t *mode_body = nk_box(mode, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(mode_body, 12, 0);
     lv_obj_set_flex_grow(nk_wrap_text(mode_body,
                                       "決めた時刻に、カーテンとアラームを自動で動かします",
                                       NK_FS_SMALL, false, NK_INK_2),
                          1);
-    lv_obj_t *enable = nk_button(mode_body, "有効にする", false);
+    lv_obj_t *enable =
+        nk_button(mode_body, s_auto_mode_enabled ? "無効にする" : "有効にする", false);
     lv_obj_set_size(enable, 120, 44);
+    lv_obj_add_event_cb(enable, on_toggle_automode_clicked, LV_EVENT_CLICKED, NULL);
 
-    /* 7 動作の記録（直近 5 件。失敗も残す） */
+    if (s_auto_mode_enabled) {
+        lv_obj_t *test_auto = nk_button(mode, "自動開けを今すぐ試す（再試行確認）", false);
+        lv_obj_add_event_cb(test_auto, on_run_auto_retry_test, LV_EVENT_CLICKED, NULL);
+    }
+
+    /* 7 動作の記録（直近 5 件） */
     lv_obj_t *history = nk_card(page);
     nk_card_title(history, "動作の記録", "直近5件");
     if (snap.log_count == 0) {

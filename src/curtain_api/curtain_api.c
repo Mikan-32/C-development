@@ -10,6 +10,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef __ANDROID__
+#include <sys/time.h>
+#endif
 
 #define TOKEN_MAX  256
 #define SECRET_MAX 256
@@ -41,10 +44,17 @@ static int clamp_pct(int v) {
 }
 
 static int64_t now_epoch_ms(void) {
+#if defined(__ANDROID__) && __ANDROID_API__ < 29
+    struct timeval tv;
+    if (gettimeofday(&tv, NULL) == 0) {
+        return (int64_t)tv.tv_sec * 1000LL + (int64_t)(tv.tv_usec / 1000LL);
+    }
+#else
     struct timespec ts;
     if (timespec_get(&ts, TIME_UTC) == TIME_UTC) {
         return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000LL);
     }
+#endif
     return (int64_t)time(NULL) * 1000LL;
 }
 

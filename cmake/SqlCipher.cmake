@@ -191,28 +191,32 @@ if(WIN32 OR ANDROID)
             message(FATAL_ERROR "Library SHA-256 mismatch: ${_nk_library_path}")
         endif()
 
-        add_library(OpenSSL::${_nk_component} STATIC IMPORTED GLOBAL)
+        if(NOT TARGET OpenSSL::${_nk_component})
+            add_library(OpenSSL::${_nk_component} STATIC IMPORTED GLOBAL)
 
-        set_target_properties(OpenSSL::${_nk_component} PROPERTIES
-            IMPORTED_LOCATION "${_nk_library_path}"
-            INTERFACE_INCLUDE_DIRECTORIES "${_nk_openssl_dir}/include"
-        )
+            set_target_properties(OpenSSL::${_nk_component} PROPERTIES
+                IMPORTED_LOCATION "${_nk_library_path}"
+                INTERFACE_INCLUDE_DIRECTORIES "${_nk_openssl_dir}/include"
+            )
+
+            if(_nk_component STREQUAL "SSL")
+                set_property(TARGET OpenSSL::SSL APPEND PROPERTY
+                    INTERFACE_LINK_LIBRARIES OpenSSL::Crypto
+                )
+            endif()
+
+            if(WIN32 AND _nk_component STREQUAL "Crypto")
+                set_property(TARGET OpenSSL::Crypto APPEND PROPERTY
+                    INTERFACE_LINK_LIBRARIES
+                        ws2_32
+                        gdi32
+                        advapi32
+                        crypt32
+                        user32
+                )
+            endif()
+        endif()
     endforeach()
-
-    set_property(TARGET OpenSSL::SSL APPEND PROPERTY
-        INTERFACE_LINK_LIBRARIES OpenSSL::Crypto
-    )
-
-    if(WIN32)
-        set_property(TARGET OpenSSL::Crypto APPEND PROPERTY
-            INTERFACE_LINK_LIBRARIES
-                ws2_32
-                gdi32
-                advapi32
-                crypt32
-                user32
-        )
-    endif()
 endif()
 
 set(_nk_cipher_include
