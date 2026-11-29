@@ -118,3 +118,10 @@ if(TARGET SDL3::SDL3)
         "${PROJECT_SOURCE_DIR}/platform/android/c"
     )
 endif()
+
+nk_add_core_test(
+    nk_app_result_view_check
+    unit/app_result_view_check.c
+    app.result_view
+    nk_app_analysis
+)

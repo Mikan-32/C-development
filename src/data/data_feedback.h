@@ -84,4 +84,17 @@ nk_result nk_data_feedback_history(nk_data *data,
 nk_result nk_data_feedback_replace(nk_data *data, int64_t session_id, int64_t generated_ms,
                                    const nk_data_feedback *records, size_t count);
 
+/*
+ * UIが開いた生成結果に限って操作履歴を記録する。
+ * expected_generated_msが一致し、selected=trueの行だけを原子的に更新する。
+ * 古い生成結果・不採用の行・不正な操作時刻はARGUMENT。その他の条件はmarkと同じ。
+ */
+nk_result nk_data_feedback_mark_current(nk_data *data, int64_t session_id, int rule,
+                                        int64_t expected_generated_ms,
+                                        nk_data_feedback_operation operation, int64_t at_ms);
+
+/* 今回の採用行で、今回生成後に非表示にされていないかを確認する。未登録は0。履歴は更新しない。 */
+nk_result nk_data_feedback_can_show(nk_data *data, int64_t session_id, int rule,
+                                    int64_t expected_generated_ms, int *out_can_show);
+
 #endif

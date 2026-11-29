@@ -14,6 +14,12 @@ typedef struct nk_app_analysis_options {
 } nk_app_analysis_options;
 
 typedef struct nk_app_night_analysis {
+    /* 表示用の計測ID・生成時刻・計測時のUTCとの差・起床日。 */
+    int64_t session_id;
+    int64_t computed_ms;
+    int tz_min;
+    char night_date[11];
+
     nk_analysis_stage_result stages;
     nk_analysis_metrics metrics;
     nk_analysis_audio_metrics audio;

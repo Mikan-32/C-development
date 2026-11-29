@@ -58,6 +58,10 @@ static void analyze(void) {
 
 static void test_complete_analysis_and_storage(void) {
     analyze();
+    TEST_ASSERT_EQUAL_INT64(1, result.session_id);
+    TEST_ASSERT_EQUAL_INT64(options.computed_ms, result.computed_ms);
+    TEST_ASSERT_EQUAL_INT(540, result.tz_min);
+    TEST_ASSERT_EQUAL_STRING("1970-01-01", result.night_date);
     TEST_ASSERT_EQUAL_STRING(NK_APP_ALGO_VER, stored.algo_ver);
     TEST_ASSERT_EQUAL_STRING("OK", stored.quality);
     TEST_ASSERT_EQUAL_STRING("HIGH", stored.confidence);

@@ -114,6 +114,7 @@ static nk_result calculate(const nk_data_measurement *measurement,
 static nk_result save_result(nk_data *data, const nk_data_measurement *measurement,
                              const nk_app_analysis_options *options,
                              const nk_app_night_analysis *result) {
+
     static const char *qualities[] = {"OK", "INSUFFICIENT", "FAILED"};
     static const char *confidences[] = {"", "LOW", "MED", "HIGH"};
     nk_data_night_result record = {.session_id = measurement->session_id,
@@ -177,6 +178,12 @@ nk_result nk_app_analyze_night(nk_data *data, int64_t session_id,
         if (status == NK_OK) {
             status = save_result(data, measurement, options, &result);
         }
+    }
+    if (status == NK_OK) {
+        result.session_id = measurement->session_id;
+        result.computed_ms = options->computed_ms;
+        result.tz_min = measurement->tz_min;
+        memcpy(result.night_date, measurement->night_date, sizeof(result.night_date));
     }
     nk_data_measurement_free(measurement);
     if (status == NK_OK) {

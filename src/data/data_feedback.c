@@ -272,20 +272,24 @@ nk_result nk_data_feedback_get(nk_data *data, int64_t session_id, int rule,
     return result;
 }
 
-nk_result nk_data_feedback_mark(nk_data *data, int64_t session_id, int rule,
-                                nk_data_feedback_operation operation, int64_t at_ms) {
+static nk_result mark_feedback(nk_data *data, int64_t session_id, int rule,
+                               nk_data_feedback_operation operation, int64_t at_ms,
+                               int current_only, int64_t expected_generated_ms) {
     if (data == NULL || data->database == NULL || session_id <= 0 || rule < 1 ||
         rule > NK_DATA_FEEDBACK_RULES || operation < NK_DATA_FEEDBACK_SHOWN ||
-        operation > NK_DATA_FEEDBACK_APPLIED || at_ms < 0) {
+        operation > NK_DATA_FEEDBACK_APPLIED || at_ms < 0 || expected_generated_ms < 0) {
         return NK_ERROR_ARGUMENT;
     }
     static const char *sql[] = {
         "UPDATE feedback SET shown_ms=MAX(COALESCE(shown_ms,?3),?3) "
-        "WHERE session_id=?1 AND rule_id=?2 AND generated_ms<=?3;",
+        "WHERE session_id=?1 AND rule_id=?2 AND generated_ms<=?3 "
+        "AND (?4=0 OR (generated_ms=?5 AND json_type(values_json,'$.selected')='true'));",
         "UPDATE feedback SET closed_ms=MAX(COALESCE(closed_ms,?3),?3) "
-        "WHERE session_id=?1 AND rule_id=?2 AND generated_ms<=?3 AND shown_ms<=?3;",
+        "WHERE session_id=?1 AND rule_id=?2 AND generated_ms<=?3 AND shown_ms<=?3 "
+        "AND (?4=0 OR (generated_ms=?5 AND json_type(values_json,'$.selected')='true'));",
         "UPDATE feedback SET applied_ms=MAX(COALESCE(applied_ms,?3),?3) "
-        "WHERE session_id=?1 AND rule_id=?2 AND generated_ms<=?3 AND shown_ms<=?3;"};
+        "WHERE session_id=?1 AND rule_id=?2 AND generated_ms<=?3 AND shown_ms<=?3 "
+        "AND (?4=0 OR (generated_ms=?5 AND json_type(values_json,'$.selected')='true'));"};
     sqlite3_stmt *statement = NULL;
     if (sqlite3_prepare_v2(data->database, sql[operation], -1, &statement, NULL) != SQLITE_OK) {
         return database_error(data);
@@ -296,12 +300,62 @@ nk_result nk_data_feedback_mark(nk_data *data, int64_t session_id, int rule,
     if (sqlite3_bind_int64(statement, 1, session_id) != SQLITE_OK ||
         sqlite3_bind_text(statement, 2, name, -1, SQLITE_TRANSIENT) != SQLITE_OK ||
         sqlite3_bind_int64(statement, 3, at_ms) != SQLITE_OK ||
+        sqlite3_bind_int(statement, 4, current_only) != SQLITE_OK ||
+        sqlite3_bind_int64(statement, 5, expected_generated_ms) != SQLITE_OK ||
         sqlite3_step(statement) != SQLITE_DONE) {
         result = database_error(data);
     } else if (sqlite3_changes(data->database) != 1) {
         result = report(data, NK_ERROR_ARGUMENT, "Feedback not found or invalid operation time");
     }
     return finish(data, statement, result);
+}
+
+nk_result nk_data_feedback_mark(nk_data *data, int64_t session_id, int rule,
+                                nk_data_feedback_operation operation, int64_t at_ms) {
+    return mark_feedback(data, session_id, rule, operation, at_ms, 0, 0);
+}
+
+nk_result nk_data_feedback_mark_current(nk_data *data, int64_t session_id, int rule,
+                                        int64_t expected_generated_ms,
+                                        nk_data_feedback_operation operation, int64_t at_ms) {
+    return mark_feedback(data, session_id, rule, operation, at_ms, 1, expected_generated_ms);
+}
+
+nk_result nk_data_feedback_can_show(nk_data *data, int64_t session_id, int rule,
+                                    int64_t expected_generated_ms, int *out_can_show) {
+    if (data == NULL || data->database == NULL || session_id <= 0 || rule < 1 ||
+        rule > NK_DATA_FEEDBACK_RULES || expected_generated_ms < 0 || out_can_show == NULL) {
+        return NK_ERROR_ARGUMENT;
+    }
+    static const char *sql =
+        "SELECT generated_ms=?3 AND json_type(values_json,'$.selected')='true' AND "
+        "(closed_ms IS NULL OR (typeof(closed_ms)='integer' AND closed_ms>=0 AND "
+        "closed_ms<generated_ms)) FROM feedback WHERE session_id=?1 AND rule_id=?2;";
+    sqlite3_stmt *statement = NULL;
+    if (sqlite3_prepare_v2(data->database, sql, -1, &statement, NULL) != SQLITE_OK) {
+        return database_error(data);
+    }
+    char name[6];
+    rule_text(rule, name);
+    nk_result result = NK_OK;
+    int can_show = 0;
+    if (sqlite3_bind_int64(statement, 1, session_id) != SQLITE_OK ||
+        sqlite3_bind_text(statement, 2, name, -1, SQLITE_TRANSIENT) != SQLITE_OK ||
+        sqlite3_bind_int64(statement, 3, expected_generated_ms) != SQLITE_OK) {
+        result = database_error(data);
+    } else {
+        int step = sqlite3_step(statement);
+        if (step == SQLITE_ROW) {
+            can_show = sqlite3_column_int(statement, 0) == 1;
+        } else if (step != SQLITE_DONE) {
+            result = database_error(data);
+        }
+    }
+    result = finish(data, statement, result);
+    if (result == NK_OK) {
+        *out_can_show = can_show;
+    }
+    return result;
 }
 
 nk_result nk_data_feedback_history(nk_data *data,
