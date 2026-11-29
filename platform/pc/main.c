@@ -12,8 +12,8 @@
 #include <SDL3/SDL_main.h>
 #include <string.h>
 
-#define WINDOW_WIDTH  390
-#define WINDOW_HEIGHT 844
+#define WINDOW_WIDTH        390
+#define WINDOW_HEIGHT       844
 #define NK_PC_WINDOW_WIDTH  360
 #define NK_PC_WINDOW_HEIGHT 640
 
@@ -67,14 +67,6 @@ static void switch_to_permissions_async(void *unused) {
 
 static void goto_permissions(void) {
     (void)lv_async_call(switch_to_permissions_async, NULL);
-static void goto_privacy_settings(void) {
-    nk_ui_privacy_create(NULL);
-    nk_ui_permissions_destroy();
-}
-
-static void goto_permissions(void) {
-    nk_ui_permissions_create(goto_privacy_settings, request_sdl3_permissions);
-    nk_ui_agreement_destroy();
 }
 
 static void flush_cb(lv_display_t *d, const lv_area_t *area, uint8_t *px_map) {

@@ -41,9 +41,10 @@ int nk_data_session_list(nk_sleep_session_t *out_list, int max_count) {
         return -1;
     }
 
-    const char *sql = "SELECT id, started_at, ended_at, sleep_score "
-                      "FROM sleep_sessions "
-                      "ORDER BY started_at DESC, id DESC "
+    const char *sql = "SELECT id, start_ms, end_ms "
+                      "FROM session "
+                      "WHERE end_ms IS NOT NULL "
+                      "ORDER BY start_ms DESC, id DESC "
                       "LIMIT ?1;";
 
     sqlite3_stmt *stmt = NULL;
@@ -51,17 +52,19 @@ int nk_data_session_list(nk_sleep_session_t *out_list, int max_count) {
         return -1;
     }
 
-    sqlite3_bind_int(stmt, 1, max_count);
+    if (sqlite3_bind_int(stmt, 1, max_count) != SQLITE_OK) {
+        (void)sqlite3_finalize(stmt);
+        return -1;
+    }
 
     int count = 0;
     while (count < max_count && sqlite3_step(stmt) == SQLITE_ROW) {
         out_list[count].id = sqlite3_column_int64(stmt, 0);
         out_list[count].started_at = sqlite3_column_int64(stmt, 1);
         out_list[count].ended_at = sqlite3_column_int64(stmt, 2);
-        out_list[count].sleep_score = sqlite3_column_int(stmt, 3);
+        out_list[count].sleep_score = -1;
         count++;
     }
 
-    sqlite3_finalize(stmt);
-    return count;
+    return sqlite3_finalize(stmt) == SQLITE_OK ? count : -1;
 }

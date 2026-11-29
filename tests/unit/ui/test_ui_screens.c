@@ -113,15 +113,36 @@ static void test_store_loads_latest_from_sqlite_and_deletes(void) {
     const char *key = "ui_db_test_key";
     TEST_ASSERT_EQUAL_INT(0, nk_db_open(":memory:", key, (int)strlen(key)));
 
+    nk_data *db = nk_db_get_data();
+    TEST_ASSERT_NOT_NULL(db);
+
     int64_t id1 = 0;
     int64_t id2 = 0;
-    TEST_ASSERT_TRUE(nk_data_session_insert(1730240000, 1730261600, 74, &id1));
-    TEST_ASSERT_TRUE(nk_data_session_insert(1730326400, 1730351600, 88, &id2));
+    nk_session_record rec1 = {
+        .start_ms = 1730240000000LL,
+        .tz_min = 540,
+        .target_sleep_min = 420,
+        .app_ver = "0.1.0",
+        .algo_ver = "0.1.0",
+    };
+    nk_session_record rec2 = {
+        .start_ms = 1730326400000LL,
+        .tz_min = 540,
+        .target_sleep_min = 420,
+        .app_ver = "0.1.0",
+        .algo_ver = "0.1.0",
+    };
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_data_session_start(db, &rec1, &id1));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_data_session_finish(db, id1, 1730261600000LL, "2024-10-30",
+                                                        NK_SESSION_END_USER_STOP, 0, 0));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_data_session_start(db, &rec2, &id2));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_data_session_finish(db, id2, 1730351600000LL, "2024-10-31",
+                                                        NK_SESSION_END_USER_STOP, 0, 0));
 
     nk_ui_store_init();
     TEST_ASSERT_EQUAL_INT(2, nk_ui_store_count());
     TEST_ASSERT_EQUAL_INT64(id2, nk_ui_store_latest()->id);
-    TEST_ASSERT_EQUAL_INT(88, nk_ui_store_latest()->score);
+    TEST_ASSERT_EQUAL_INT(-1, nk_ui_store_latest()->score);
 
     TEST_ASSERT_TRUE(nk_ui_store_delete_selected());
     TEST_ASSERT_FALSE(nk_data_session_exists(id2));
