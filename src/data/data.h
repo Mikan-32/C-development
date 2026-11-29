@@ -218,4 +218,17 @@ const char *nk_data_last_error(const nk_data *data);
  */
 nk_result nk_data_close(nk_data *data);
 
+/* 既存DBだけを開く。ファイルがなければ作成せずDATABASE。所有権はnk_data_openと同じ。 */
+nk_result nk_data_open_existing(nk_data **out_data, const char *path, const void *key,
+                                size_t key_size);
+
+/*
+ * 接続を所有するスレッドから呼ぶ。beginはトランザクション外、commitは中から呼ぶ。
+ * 状態違い・NULL接続はARGUMENT、SQL失敗はDATABASE。commit失敗後はrollbackする。
+ * rollbackはトランザクション外なら何もせず成功する。入れ子のbeginは受け付けない。
+ */
+nk_result nk_data_transaction_begin(nk_data *data);
+nk_result nk_data_transaction_commit(nk_data *data);
+nk_result nk_data_transaction_rollback(nk_data *data);
+
 #endif

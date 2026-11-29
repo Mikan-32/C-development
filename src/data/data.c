@@ -168,7 +168,8 @@ static int bind_optional_double(sqlite3_stmt *statement, int index, nk_optional_
     return sqlite3_bind_null(statement, index);
 }
 
-nk_result nk_data_open(nk_data **out_data, const char *path, const void *key, size_t key_size) {
+static nk_result open_database(nk_data **out_data, const char *path, const void *key,
+                               size_t key_size, int create) {
     nk_data *data;
     int result;
 
@@ -183,9 +184,9 @@ nk_result nk_data_open(nk_data **out_data, const char *path, const void *key, si
         return NK_ERROR_MEMORY;
     }
 
-    result =
-        sqlite3_open_v2(path, &data->database,
-                        SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, NULL);
+    result = sqlite3_open_v2(
+        path, &data->database,
+        SQLITE_OPEN_READWRITE | (create ? SQLITE_OPEN_CREATE : 0) | SQLITE_OPEN_FULLMUTEX, NULL);
 
     if (result != SQLITE_OK) {
         /*
@@ -1551,4 +1552,37 @@ nk_result nk_data_recover_unfinished(nk_data *data, int64_t recovered_ms,
     *report = pending;
     set_error(data, NULL);
     return NK_OK;
+}
+
+nk_result nk_data_open(nk_data **out_data, const char *path, const void *key, size_t key_size) {
+    return open_database(out_data, path, key, key_size, 1);
+}
+
+nk_result nk_data_open_existing(nk_data **out_data, const char *path, const void *key,
+                                size_t key_size) {
+    if (path == NULL || path[0] == '\0' || strcmp(path, ":memory:") == 0) {
+        return NK_ERROR_ARGUMENT;
+    }
+    return open_database(out_data, path, key, key_size, 0);
+}
+
+nk_result nk_data_transaction_begin(nk_data *data) {
+    if (data == NULL || data->database == NULL || !sqlite3_get_autocommit(data->database)) {
+        return NK_ERROR_ARGUMENT;
+    }
+    return execute_sql(data, "BEGIN;");
+}
+
+nk_result nk_data_transaction_commit(nk_data *data) {
+    if (data == NULL || data->database == NULL || sqlite3_get_autocommit(data->database)) {
+        return NK_ERROR_ARGUMENT;
+    }
+    return execute_sql(data, "COMMIT;");
+}
+
+nk_result nk_data_transaction_rollback(nk_data *data) {
+    if (data == NULL || data->database == NULL) {
+        return NK_ERROR_ARGUMENT;
+    }
+    return sqlite3_get_autocommit(data->database) ? NK_OK : execute_sql(data, "ROLLBACK;");
 }
