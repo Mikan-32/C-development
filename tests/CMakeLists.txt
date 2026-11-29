@@ -81,3 +81,4 @@ nk_add_core_test(nk_measurement_check unit/data/test_measurement.c data.measurem
 nk_add_core_test(nk_app_night_analysis_check unit/app_night_analysis_check.c app.night_analysis nk_app_analysis)
 nk_add_core_test(nk_onset_history_check unit/data/test_onset_history.c data.onset_history nk_data)
 nk_add_core_test(nk_night_history_check unit/data/test_night_history.c data.night_history nk_data)
+nk_add_core_test(nk_app_feedback_inputs_check unit/app_feedback_inputs_check.c app.feedback_inputs nk_app_analysis)
