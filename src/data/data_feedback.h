@@ -74,4 +74,14 @@ nk_result nk_data_feedback_mark(nk_data *data, int64_t session_id, int rule,
 nk_result nk_data_feedback_history(nk_data *data,
                                    nk_data_feedback_state out_history[NK_DATA_FEEDBACK_RULES]);
 
+/*
+ * 最大5件をまとめて保存する。全件のsession_id・generated_msを引数と一致させる。
+ * values_json.selectedを採用行はtrue、同じ計測の不採用行はfalseにする。
+ * 不採用行も本文・操作履歴を保持する。空の配列は全件を不採用にする。
+ * 既存行より古い時刻はARGUMENT。全更新が成功するか、全更新を戻す。
+ * 呼び出し側のトランザクションを終了しない。入力は呼び出し中だけ借用する。
+ */
+nk_result nk_data_feedback_replace(nk_data *data, int64_t session_id, int64_t generated_ms,
+                                   const nk_data_feedback *records, size_t count);
+
 #endif

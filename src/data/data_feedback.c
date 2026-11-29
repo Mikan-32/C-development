@@ -348,3 +348,104 @@ nk_result nk_data_feedback_history(nk_data *data,
     }
     return result;
 }
+
+static nk_result select_batch_rows(nk_data *data, int64_t session_id, int64_t generated_ms,
+                                   const char *rule, int selected) {
+    static const char *sql =
+        "UPDATE feedback SET values_json=json_set(values_json,'$.selected',json(?4)),"
+        "generated_ms=?2 WHERE session_id=?1 AND (?3 IS NULL OR rule_id=?3) RETURNING values_json;";
+    sqlite3_stmt *statement = NULL;
+    if (sqlite3_prepare_v2(data->database, sql, -1, &statement, NULL) != SQLITE_OK) {
+        return database_error(data);
+    }
+    nk_result result = NK_OK;
+    if (sqlite3_bind_int64(statement, 1, session_id) != SQLITE_OK ||
+        sqlite3_bind_int64(statement, 2, generated_ms) != SQLITE_OK ||
+        (rule ? sqlite3_bind_text(statement, 3, rule, -1, SQLITE_TRANSIENT)
+              : sqlite3_bind_null(statement, 3)) != SQLITE_OK ||
+        sqlite3_bind_text(statement, 4, selected ? "true" : "false", -1, SQLITE_STATIC) !=
+            SQLITE_OK) {
+        result = database_error(data);
+    } else {
+        int step;
+        while ((step = sqlite3_step(statement)) == SQLITE_ROW) {
+            if (sqlite3_column_bytes(statement, 0) >= NK_DATA_FEEDBACK_VALUES_CAPACITY) {
+                result = report(data, NK_ERROR_FORMAT, "Feedback metadata is too long");
+                break;
+            }
+        }
+        if (step != SQLITE_DONE && result == NK_OK) {
+            result = database_error(data);
+        }
+    }
+    return finish(data, statement, result);
+}
+
+nk_result nk_data_feedback_replace(nk_data *data, int64_t session_id, int64_t generated_ms,
+                                   const nk_data_feedback *records, size_t count) {
+    if (data == NULL || data->database == NULL || session_id <= 0 || generated_ms < 0 ||
+        count > 5 || (count && records == NULL)) {
+        return NK_ERROR_ARGUMENT;
+    }
+    for (size_t i = 0; i < count; ++i) {
+        if (!valid(&records[i]) || records[i].session_id != session_id ||
+            records[i].generated_ms != generated_ms) {
+            return NK_ERROR_ARGUMENT;
+        }
+        for (size_t j = 0; j < i; ++j) {
+            if (records[i].rule == records[j].rule) {
+                return NK_ERROR_ARGUMENT;
+            }
+        }
+    }
+    if (sqlite3_exec(data->database, "SAVEPOINT nk_feedback_replace;", NULL, NULL, NULL) !=
+        SQLITE_OK) {
+        return database_error(data);
+    }
+    nk_data_feedback parent = {.session_id = session_id, .generated_ms = generated_ms};
+    nk_result result = check_parent(data, &parent);
+    sqlite3_stmt *statement = NULL;
+    if (result == NK_OK) {
+        if (sqlite3_prepare_v2(
+                data->database,
+                "SELECT COUNT(*) FROM feedback WHERE session_id=?1 AND generated_ms>?2;", -1,
+                &statement, NULL) != SQLITE_OK) {
+            result = database_error(data);
+        } else {
+            if (sqlite3_bind_int64(statement, 1, session_id) != SQLITE_OK ||
+                sqlite3_bind_int64(statement, 2, generated_ms) != SQLITE_OK ||
+                sqlite3_step(statement) != SQLITE_ROW) {
+                result = database_error(data);
+            } else if (sqlite3_column_int64(statement, 0) != 0) {
+                result = report(data, NK_ERROR_ARGUMENT, "Stale feedback batch");
+            }
+            result = finish(data, statement, result);
+        }
+    }
+    if (result == NK_OK) {
+        result = select_batch_rows(data, session_id, generated_ms, NULL, 0);
+    }
+    for (size_t i = 0; i < count && result == NK_OK; ++i) {
+        result = nk_data_feedback_save(data, &records[i]);
+        if (result == NK_OK) {
+            char rule[6];
+            rule_text(records[i].rule, rule);
+            result = select_batch_rows(data, session_id, generated_ms, rule, 1);
+        }
+    }
+    if (result == NK_OK && sqlite3_exec(data->database, "RELEASE nk_feedback_replace;", NULL, NULL,
+                                        NULL) != SQLITE_OK) {
+        result = database_error(data);
+    }
+    if (result != NK_OK) {
+        char error[NK_DATA_ERROR_SIZE];
+        memcpy(error, data->last_error, sizeof(error));
+        if (sqlite3_exec(data->database,
+                         "ROLLBACK TO nk_feedback_replace; RELEASE nk_feedback_replace;", NULL,
+                         NULL, NULL) != SQLITE_OK) {
+            return database_error(data);
+        }
+        memcpy(data->last_error, error, sizeof(error));
+    }
+    return result;
+}
