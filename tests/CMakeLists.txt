@@ -125,3 +125,10 @@ nk_add_core_test(
     app.result_view
     nk_app_analysis
 )
+
+nk_add_core_test(
+    nk_reanalysis_check
+    unit/data/test_reanalysis.c
+    data.reanalysis
+    nk_data
+)
