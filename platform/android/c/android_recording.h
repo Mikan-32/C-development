@@ -25,4 +25,13 @@ nk_result nk_android_recording_finish(nk_android_recording *recording, int64_t e
  */
 nk_result nk_android_recording_close(nk_android_recording **recording);
 
+/*
+ * 計測スレッドがない時だけSDLメインスレッドから登録・解除する。
+ * callbackは保存の読み戻し成功後に計測スレッドで一度だけ呼ぶ。通知以外の処理は行わない。
+ * userdataは登録解除まで借用する。解除前に計測スレッドを停止・joinすること。
+ */
+typedef void (*nk_android_recording_saved_callback)(int64_t session_id, void *userdata);
+void nk_android_recording_set_saved_callback(nk_android_recording_saved_callback callback,
+                                             void *userdata);
+
 #endif

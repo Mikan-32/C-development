@@ -148,6 +148,7 @@ if(ANDROID)
         platform/android/c/android_recording.c
         platform/android/c/android_saved_report.c
         platform/android/c/android_analysis.c
+        platform/android/c/android_analysis_flow.c
     )
 
     target_link_libraries(main PRIVATE

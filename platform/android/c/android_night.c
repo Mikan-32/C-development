@@ -1,8 +1,10 @@
 #include "android_night.h"
 
 #include "android_accel.h"
+#include "android_analysis_flow.h"
 #include "android_bridge.h"
 #include "android_consent.h"
+#include "android_recording.h"
 #include "data_consent.h"
 
 #include <SDL3/SDL_system.h>
@@ -14,6 +16,13 @@ static const SDL_FRect privacy_button = {20.0f, 438.0f, 320.0f, 25.0f};
 static const char *action_status = "Tap START to record accelerometer";
 static bool start_requested;
 static bool records_deleted;
+
+/* 現在の実機確認画面・計測側で使っている固定目標。設定画面の値を接続する際はここへ渡す。 */
+#define NK_ANDROID_ANALYSIS_TARGET_MIN 420
+
+static nk_android_analysis_flow *analysis_flow;
+static nk_app_job_status last_analysis_status;
+static const SDL_FRect retry_button = {20.0f, 610.0f, 320.0f, 24.0f};
 
 static void SDLCALL notification_permission_result(void *userdata, const char *permission,
                                                    bool granted) {
@@ -31,6 +40,100 @@ void nk_android_night_ui_init(void) {
     (void)SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
 }
 
+static nk_result analysis_key(void *userdata, unsigned char *key, size_t size) {
+    (void)userdata;
+    return nk_android_bridge_db_key(key, size);
+}
+
+nk_result nk_android_night_ui_analysis_init(void) {
+    if (analysis_flow != NULL || nk_android_accel_is_active()) {
+        return NK_ERROR_ALREADY_RUNNING;
+    }
+    char *directory = SDL_GetPrefPath("Mikan-32", "Nemunoki");
+    char *path = NULL;
+    nk_result result = NK_ERROR_IO;
+    if (directory != NULL) {
+        result = SDL_asprintf(&path, "%snemunoki.db", directory) < 0
+                     ? NK_ERROR_MEMORY
+                     : nk_android_analysis_flow_create(path, NK_ANDROID_ANALYSIS_TARGET_MIN,
+                                                       analysis_key, NULL, &analysis_flow);
+    }
+    SDL_free(path);
+    SDL_free(directory);
+    if (result == NK_OK) {
+        last_analysis_status = (nk_app_job_status){0};
+        nk_android_recording_set_saved_callback(nk_android_analysis_flow_notify_saved,
+                                                analysis_flow);
+    }
+    return result;
+}
+
+static nk_result analysis_time(int64_t *now_ms, int *tz_min) {
+    SDL_Time now;
+    SDL_DateTime local;
+    if (!SDL_GetCurrentTime(&now) || now < 0 || !SDL_TimeToDateTime(now, &local, true) ||
+        local.utc_offset % 60 != 0 || local.utc_offset / 60 < -840 || local.utc_offset / 60 > 840) {
+        return NK_ERROR_IO;
+    }
+    *now_ms = (int64_t)(now / 1000000);
+    *tz_min = local.utc_offset / 60;
+    return NK_OK;
+}
+
+nk_result nk_android_night_ui_update(void) {
+    if (analysis_flow == NULL) {
+        return NK_OK;
+    }
+    int64_t now_ms = -1;
+    int tz_min = 0;
+    if (analysis_time(&now_ms, &tz_min) != NK_OK) {
+        /* 時刻を作れない場合は、不正時刻として開始を拒否し、再試行可能な失敗にする。 */
+        now_ms = -1;
+    }
+    nk_result result = nk_android_analysis_flow_update(analysis_flow, now_ms, tz_min);
+    nk_app_job_status status;
+    nk_result read = nk_android_analysis_flow_status(analysis_flow, &status);
+    if (read != NK_OK) {
+        return read;
+    }
+    if (status.state != last_analysis_status.state ||
+        status.session_id != last_analysis_status.session_id ||
+        status.result != last_analysis_status.result ||
+        status.attempt != last_analysis_status.attempt) {
+        (void)__android_log_print(
+            status.state == NK_APP_JOB_FAILED ? ANDROID_LOG_ERROR : ANDROID_LOG_INFO, "NkAndroid",
+            "Analysis state: session=%lld state=%d phase=%d result=%d attempt=%llu",
+            (long long)status.session_id, (int)status.state, (int)status.phase, (int)status.result,
+            (unsigned long long)status.attempt);
+        last_analysis_status = status;
+    }
+    return result;
+}
+
+static bool analysis_failed(void) {
+    nk_app_job_status status;
+    return analysis_flow != NULL &&
+           nk_android_analysis_flow_status(analysis_flow, &status) == NK_OK &&
+           status.state == NK_APP_JOB_FAILED;
+}
+
+static const char *analysis_status_text(void) {
+    nk_app_job_status status;
+    if (analysis_flow == NULL || nk_android_analysis_flow_status(analysis_flow, &status) != NK_OK) {
+        return "Analysis: unavailable";
+    }
+    switch (status.state) {
+    case NK_APP_JOB_RUNNING:
+        return "Analysis: running";
+    case NK_APP_JOB_SUCCEEDED:
+        return "Analysis: saved";
+    case NK_APP_JOB_FAILED:
+        return "Analysis: failed; tap RETRY";
+    default:
+        return "Analysis: idle";
+    }
+}
+
 static nk_result request_start(nk_data *data) {
     int has_consent = 0;
     int notifications_allowed = 0;
@@ -39,6 +142,13 @@ static nk_result request_start(nk_data *data) {
     if (data == NULL) {
         return NK_ERROR_ARGUMENT;
     }
+    if (analysis_flow == NULL) {
+        return NK_ERROR_IO;
+    }
+    if (nk_android_analysis_flow_busy(analysis_flow)) {
+        return NK_ERROR_ALREADY_RUNNING;
+    }
+
     result =
         nk_data_has_versioned_consent(data, NK_DATA_CONSENT_CURRENT_VERSION_TEXT, &has_consent);
     if (result != NK_OK) {
@@ -113,11 +223,17 @@ static nk_result privacy_action(nk_data *data, SDL_Renderer *renderer) {
         return result;
     }
     if (selected == 2) {
-        if (nk_android_accel_is_active()) {
-            action_status = "Stop recording before deleting";
+        if (nk_android_accel_is_active() || nk_android_analysis_flow_busy(analysis_flow)) {
+            action_status = "Wait for recording and analysis";
             return NK_ERROR_ALREADY_RUNNING;
         }
-        nk_result result = nk_data_delete_all_sessions(data);
+        nk_result result =
+            analysis_flow != NULL ? nk_android_analysis_flow_reset(analysis_flow) : NK_OK;
+        if (result != NK_OK) {
+            action_status = "Analysis cleanup failed; retry";
+            return result;
+        }
+        result = nk_data_delete_all_sessions(data);
         records_deleted = result == NK_OK;
         action_status = result == NK_OK ? "Saved recordings deleted" : "Delete failed; check log";
         return result;
@@ -159,7 +275,7 @@ nk_result nk_android_night_ui_event(nk_data *data, SDL_Renderer *renderer, const
             action_status = "Allow notifications; tap START again";
             break;
         case NK_ERROR_ALREADY_RUNNING:
-            action_status = "Starting or already running";
+            action_status = "Wait for recording or analysis";
             break;
         case NK_ERROR_ARGUMENT:
             action_status = "Database is unavailable";
@@ -173,6 +289,14 @@ nk_result nk_android_night_ui_event(nk_data *data, SDL_Renderer *renderer, const
         action_status = result == NK_OK ? "Stop requested" : "Stop failed; check log";
     } else if (contains(&privacy_button, event.button.x, event.button.y)) {
         result = privacy_action(data, renderer);
+    } else if (analysis_failed() && contains(&retry_button, event.button.x, event.button.y)) {
+        int64_t now_ms;
+        int tz_min;
+        result = analysis_time(&now_ms, &tz_min);
+        if (result == NK_OK) {
+            result = nk_android_analysis_flow_retry(analysis_flow, now_ms, tz_min);
+        }
+        action_status = result == NK_OK ? "Analysis retry started" : "Analysis retry failed";
     } else {
         return NK_OK;
     }
@@ -210,7 +334,9 @@ nk_result nk_android_night_ui_draw(SDL_Renderer *renderer) {
         !draw_button(renderer, &stop_button, "STOP service") ||
         !draw_button(renderer, &privacy_button, "PRIVACY") ||
         !SDL_RenderDebugText(renderer, 20.0f, 380.0f, action_status) ||
-        !SDL_RenderDebugText(renderer, 20.0f, 420.0f, nk_android_accel_status())) {
+        !SDL_RenderDebugText(renderer, 20.0f, 420.0f, nk_android_accel_status()) ||
+        !SDL_RenderDebugText(renderer, 20.0f, 590.0f, analysis_status_text()) ||
+        (analysis_failed() && !draw_button(renderer, &retry_button, "RETRY analysis"))) {
         return NK_ERROR_IO;
     }
     return NK_OK;
@@ -225,10 +351,24 @@ bool nk_android_night_ui_take_records_deleted(void) {
 nk_result nk_android_night_ui_shutdown(void) {
     nk_result accel_result = nk_android_accel_shutdown();
     nk_result service_result = NK_OK;
+    nk_result analysis_result = NK_OK;
+    if (!nk_android_accel_is_active()) {
+        nk_android_recording_set_saved_callback(NULL, NULL);
+        analysis_result = nk_android_night_ui_update();
+        nk_result destroyed = nk_android_analysis_flow_destroy(&analysis_flow);
+        if (destroyed != NK_OK) {
+            analysis_result = destroyed;
+        }
+    } else {
+        /* 通知元が動いている間は、そのuserdataを解放しない。 */
+        analysis_result = NK_ERROR_IO;
+    }
     if (start_requested || nk_android_bridge_night_state() == NK_ANDROID_NIGHT_STARTED) {
         service_result = nk_android_bridge_night_stop();
     }
-    return accel_result != NK_OK ? accel_result : service_result;
+    return accel_result != NK_OK      ? accel_result
+           : analysis_result != NK_OK ? analysis_result
+                                      : service_result;
 }
 
 /* END NK_ANDROID_NIGHT_C */

@@ -101,3 +101,20 @@ if(TARGET SDL3::SDL3)
         "${PROJECT_SOURCE_DIR}/platform/android/c"
     )
 endif()
+
+if(TARGET SDL3::SDL3)
+    nk_add_core_test(
+        nk_android_analysis_flow_check
+        unit/android_analysis_flow_check.c
+        platform.android_analysis_flow
+        nk_app_analysis
+        SDL3::SDL3
+    )
+    target_sources(nk_android_analysis_flow_check PRIVATE
+        "${PROJECT_SOURCE_DIR}/platform/android/c/android_analysis.c"
+        "${PROJECT_SOURCE_DIR}/platform/android/c/android_analysis_flow.c"
+    )
+    target_include_directories(nk_android_analysis_flow_check PRIVATE
+        "${PROJECT_SOURCE_DIR}/platform/android/c"
+    )
+endif()
