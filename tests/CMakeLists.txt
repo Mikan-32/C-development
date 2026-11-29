@@ -132,3 +132,10 @@ nk_add_core_test(
     data.reanalysis
     nk_data
 )
+
+nk_add_core_test(
+    nk_app_reanalysis_check
+    unit/app_reanalysis_check.c
+    app.reanalysis
+    nk_app_analysis
+)

@@ -15,6 +15,15 @@ nk_result nk_android_analysis_flow_create(const char *path, int target_sleep_min
                                           nk_android_analysis_flow **out_flow);
 
 /*
+ * 起動時の復旧後にSDLメインスレッドから呼ぶ。DB操作せず再分析の開始を予約する。
+ * 次のupdateから別スレッドで一覧作成・全件処理を行う。busy中はALREADY_RUNNING。
+ * 実行中・失敗して再試行待ちの間は新しい計測を始めないこと。
+ * 失敗時はretryで全件をやり直す。対象なしの成功はtotal=0でresultsを持たない。
+ * resetによる中止・破棄は、実行中を除いて可能（記録を削除する場合に使う）。
+ */
+nk_result nk_android_analysis_flow_reanalyze(nk_android_analysis_flow *flow);
+
+/*
  * 保存成功を通知するコールバック。この関数だけ計測スレッドから呼べる。
  * 複数の未処理通知は最後のIDにまとめる。アプリはbusy中の新規計測を拒否する。
  * NULLのuserdata・正でないIDは無視する。解放前に通知元を停止・joinすること。

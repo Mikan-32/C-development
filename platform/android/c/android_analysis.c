@@ -103,8 +103,8 @@ static int SDLCALL run_worker(void *userdata) {
     return (int)result;
 }
 
-nk_result nk_android_analysis_create(const char *path, int64_t session_id,
-                                     nk_android_analysis **out_worker) {
+static nk_result create_worker(const char *path, int64_t session_id, bool reanalysis,
+                               nk_android_analysis **out_worker) {
     if (out_worker == NULL || *out_worker != NULL) {
         return NK_ERROR_ARGUMENT;
     }
@@ -117,16 +117,27 @@ nk_result nk_android_analysis_create(const char *path, int64_t session_id,
         free(worker);
         return NK_ERROR_MEMORY;
     }
-    nk_result result = nk_app_analysis_job_create(path, session_id, &worker->job);
+    nk_result result = reanalysis ? nk_app_analysis_job_create_reanalysis(path, &worker->job)
+                                  : nk_app_analysis_job_create(path, session_id, &worker->job);
     if (result != NK_OK) {
         SDL_DestroyMutex(worker->mutex);
         free(worker);
         return result;
     }
-    worker->status = (nk_app_job_status){.session_id = session_id};
+    worker->status = (nk_app_job_status){.session_id = session_id, .reanalysis = reanalysis};
     worker->finished = true;
     *out_worker = worker;
     return NK_OK;
+}
+
+nk_result nk_android_analysis_create(const char *path, int64_t session_id,
+                                     nk_android_analysis **out_worker) {
+    return create_worker(path, session_id, false, out_worker);
+}
+
+nk_result nk_android_analysis_create_reanalysis(const char *path,
+                                                nk_android_analysis **out_worker) {
+    return create_worker(path, 0, true, out_worker);
 }
 
 nk_result nk_android_analysis_start(nk_android_analysis *worker, const void *key, size_t key_size,
@@ -153,7 +164,8 @@ nk_result nk_android_analysis_start(nk_android_analysis *worker, const void *key
     worker->status = (nk_app_job_status){.state = NK_APP_JOB_RUNNING,
                                          .phase = NK_APP_JOB_OPEN,
                                          .session_id = previous.session_id,
-                                         .attempt = previous.attempt + 1};
+                                         .attempt = previous.attempt + 1,
+                                         .reanalysis = previous.reanalysis};
     worker->finished = false;
     worker->thread = SDL_CreateThread(run_worker, "nk-analysis", worker);
     if (worker->thread == NULL) {

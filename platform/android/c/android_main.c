@@ -258,15 +258,16 @@ int main(int argc, char *argv[]) {
         goto cleanup;
     }
 
-    if (database_result == NK_OK && !has_consent) {
-        if (database_result == NK_OK) {
-            nk_result analysis_init = nk_android_night_ui_analysis_init();
-            if (analysis_init != NK_OK) {
-                (void)__android_log_print(ANDROID_LOG_ERROR, NK_LOG_TAG,
-                                          "Analysis initialization failed: %d", (int)analysis_init);
-                exit_code = 1;
-            }
+    if (database_result == NK_OK) {
+        nk_result analysis_init = nk_android_night_ui_analysis_init();
+        if (analysis_init != NK_OK) {
+            (void)__android_log_print(ANDROID_LOG_ERROR, NK_LOG_TAG,
+                                      "Analysis initialization failed: %d", (int)analysis_init);
+            exit_code = 1;
         }
+    }
+
+    if (database_result == NK_OK && !has_consent) {
         nk_result consent_result = nk_android_consent_request(window, database, &has_consent);
         if (consent_result == NK_OK) {
             consent_status =

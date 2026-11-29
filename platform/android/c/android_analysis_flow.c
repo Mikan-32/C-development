@@ -15,6 +15,8 @@ struct nk_android_analysis_flow {
     atomic_int_fast64_t pending;
     nk_app_job_status status;
     bool finished;
+    bool reanalysis_requested;
+    bool reanalysis;
 };
 
 nk_result nk_android_analysis_flow_create(const char *path, int target_sleep_min,
@@ -52,7 +54,20 @@ void nk_android_analysis_flow_notify_saved(int64_t session_id, void *userdata) {
 }
 
 bool nk_android_analysis_flow_busy(const nk_android_analysis_flow *flow) {
-    return flow != NULL && (!flow->finished || atomic_load(&flow->pending) != 0);
+    return flow != NULL &&
+           (!flow->finished || flow->reanalysis_requested || atomic_load(&flow->pending) != 0);
+}
+
+nk_result nk_android_analysis_flow_reanalyze(nk_android_analysis_flow *flow) {
+    if (flow == NULL) {
+        return NK_ERROR_ARGUMENT;
+    }
+    if (nk_android_analysis_flow_busy(flow)) {
+        return NK_ERROR_ALREADY_RUNNING;
+    }
+    flow->reanalysis_requested = true;
+    flow->status = (nk_app_job_status){.reanalysis = true};
+    return NK_OK;
 }
 
 nk_result nk_android_analysis_flow_status(const nk_android_analysis_flow *flow,
@@ -70,7 +85,9 @@ static nk_result start_current(nk_android_analysis_flow *flow, int64_t now_ms, i
     if (now_ms < 0 || tz_min < -840 || tz_min > 840) {
         result = NK_ERROR_ARGUMENT;
     } else if (flow->worker == NULL) {
-        result = nk_android_analysis_create(flow->path, flow->status.session_id, &flow->worker);
+        result = flow->reanalysis ? nk_android_analysis_create_reanalysis(flow->path, &flow->worker)
+                                  : nk_android_analysis_create(flow->path, flow->status.session_id,
+                                                               &flow->worker);
     }
     if (result == NK_OK) {
         result = flow->provider(flow->userdata, key, sizeof(key));
@@ -113,6 +130,20 @@ nk_result nk_android_analysis_flow_update(nk_android_analysis_flow *flow, int64_
             return result;
         }
     }
+    /* 再分析の失敗は明示的なretry/resetまで保持する。後続通知で失敗を隠さない。 */
+    if (flow->reanalysis && flow->status.state == NK_APP_JOB_FAILED) {
+        return NK_OK;
+    }
+    if (flow->reanalysis_requested) {
+        nk_result result = nk_android_analysis_destroy(&flow->worker);
+        if (result != NK_OK) {
+            return result;
+        }
+        flow->reanalysis_requested = false;
+        flow->reanalysis = true;
+        flow->status = (nk_app_job_status){.reanalysis = true};
+        return start_current(flow, now_ms, tz_min);
+    }
     int64_t id = atomic_exchange(&flow->pending, 0);
     if (id == 0 || id == flow->status.session_id) {
         return NK_OK;
@@ -124,6 +155,7 @@ nk_result nk_android_analysis_flow_update(nk_android_analysis_flow *flow, int64_
         (void)atomic_compare_exchange_strong(&flow->pending, &empty, id);
         return result;
     }
+    flow->reanalysis = false;
     flow->status = (nk_app_job_status){.session_id = id};
     return start_current(flow, now_ms, tz_min);
 }
@@ -167,6 +199,8 @@ nk_result nk_android_analysis_flow_reset(nk_android_analysis_flow *flow) {
     nk_result result = nk_android_analysis_destroy(&flow->worker);
     if (result == NK_OK) {
         flow->status = (nk_app_job_status){0};
+        flow->reanalysis = false;
+        flow->reanalysis_requested = false;
     }
     return result;
 }

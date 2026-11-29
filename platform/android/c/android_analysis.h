@@ -14,6 +14,9 @@ typedef struct nk_android_analysis nk_android_analysis;
 nk_result nk_android_analysis_create(const char *path, int64_t session_id,
                                      nk_android_analysis **out_worker);
 
+/* 全件を一つのトランザクションで再分析するワーカー。作成時はDBを開かない。 */
+nk_result nk_android_analysis_create_reanalysis(const char *path, nk_android_analysis **out_worker);
+
 /*
  * 別スレッドで実行してすぐ戻る。成功はスレッド開始成功で、分析結果はpoll/waitで確認する。
  * 鍵は32バイト。requestとその配列・音源名も開始前にコピーするため、入力は戻った後に解放可能。
@@ -29,9 +32,7 @@ nk_result nk_android_analysis_start(nk_android_analysis *worker, const void *key
 nk_result nk_android_analysis_poll(nk_android_analysis *worker, nk_app_job_status *out_status,
                                    bool *out_finished);
 
-/*
- * 終了を待ってスレッドを回収し、処理結果を返す。未開始はNOT_RUNNING。
- * 画面の毎フレームから呼ばない。
+/* 終了を待ってスレッドを回収し、処理結果を返す。未開始はNOT_RUNNING。画面の毎フレームから呼ばない。
  */
 nk_result nk_android_analysis_wait(nk_android_analysis *worker);
 

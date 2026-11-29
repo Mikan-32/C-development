@@ -250,6 +250,89 @@ static void test_destroy_waits_for_active_analysis(void) {
     TEST_ASSERT_EQUAL_INT64(1, scalar("SELECT COUNT(*) FROM night_result WHERE session_id=1;"));
 }
 
+static void test_startup_reanalysis_is_async_and_returns_latest(void) {
+    sql("UPDATE night_result SET algo_ver='old-test';");
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_analysis_flow_reanalyze(flow));
+    TEST_ASSERT_TRUE(nk_android_analysis_flow_busy(flow));
+    TEST_ASSERT_EQUAL_INT(0, provider_calls);
+    TEST_ASSERT_EQUAL_INT(NK_ERROR_ALREADY_RUNNING, nk_android_analysis_flow_reanalyze(flow));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_analysis_flow_update(flow, NK_TEST_END_MS + 3, 0));
+    memset(key, 0, sizeof(key));
+    nk_app_job_status status = wait_finished(NK_OK);
+    TEST_ASSERT_TRUE(status.reanalysis);
+    TEST_ASSERT_EQUAL_UINT(3, status.total);
+    TEST_ASSERT_EQUAL_UINT(3, status.completed);
+    TEST_ASSERT_EQUAL_INT(1, provider_calls);
+    TEST_ASSERT_EQUAL_INT64(
+        3, scalar("SELECT COUNT(*) FROM night_result WHERE algo_ver='" NK_APP_ALGO_VER "';"));
+    const nk_app_night_analysis *analysis = NULL;
+    const nk_app_generated_feedback *feedback = NULL;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_analysis_flow_results(flow, &analysis, &feedback));
+    TEST_ASSERT_EQUAL_INT64(1, analysis->session_id);
+}
+
+static void test_reanalysis_failure_retries_whole_batch_and_keeps_atomicity(void) {
+    sql("UPDATE night_result SET algo_ver='old-test';"
+        "CREATE TRIGGER reject_second BEFORE INSERT ON feedback WHEN NEW.session_id=1 "
+        "BEGIN SELECT RAISE(ABORT,'injected reanalysis failure'); END;");
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_analysis_flow_reanalyze(flow));
+    nk_app_job_status status = wait_finished(NK_ERROR_DATABASE);
+    TEST_ASSERT_TRUE(status.reanalysis);
+    TEST_ASSERT_EQUAL_INT(NK_APP_JOB_FAILED, status.state);
+    TEST_ASSERT_EQUAL_UINT(0, status.completed);
+    TEST_ASSERT_EQUAL_INT64(2,
+                            scalar("SELECT COUNT(*) FROM night_result WHERE algo_ver='old-test';"));
+    TEST_ASSERT_EQUAL_INT64(0, scalar("SELECT COUNT(*) FROM feedback;"));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_analysis_flow_update(flow, NK_TEST_END_MS + 4, 0));
+    TEST_ASSERT_EQUAL_INT(1, provider_calls);
+    sql("DROP TRIGGER reject_second;");
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_analysis_flow_retry(flow, NK_TEST_END_MS + 4, 0));
+    status = wait_finished(NK_OK);
+    TEST_ASSERT_EQUAL_UINT64(2, status.attempt);
+    TEST_ASSERT_EQUAL_UINT(3, status.completed);
+    TEST_ASSERT_EQUAL_INT(2, provider_calls);
+}
+
+static void test_current_startup_has_no_results_and_next_recording_still_works(void) {
+    nk_app_night_analysis previous;
+    nk_app_analysis_options options = {.computed_ms = NK_TEST_END_MS + 1};
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_app_analyze_night(data, 1, &options, &previous));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_analysis_flow_reanalyze(flow));
+    nk_app_job_status status = wait_finished(NK_OK);
+    TEST_ASSERT_TRUE(status.reanalysis);
+    TEST_ASSERT_EQUAL_UINT(0, status.total);
+    const nk_app_night_analysis *analysis = NULL;
+    const nk_app_generated_feedback *feedback = NULL;
+    TEST_ASSERT_EQUAL_INT(NK_ERROR_ARGUMENT,
+                          nk_android_analysis_flow_results(flow, &analysis, &feedback));
+    nk_android_analysis_flow_notify_saved(1, flow);
+    status = wait_finished(NK_OK);
+    TEST_ASSERT_FALSE(status.reanalysis);
+    TEST_ASSERT_EQUAL_UINT(1, status.total);
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_analysis_flow_results(flow, &analysis, &feedback));
+    TEST_ASSERT_EQUAL_INT64(1, analysis->session_id);
+}
+
+static void test_reanalysis_key_failure_can_retry_and_failed_reset_clears_mode(void) {
+    provider_result = NK_ERROR_IO;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_analysis_flow_reanalyze(flow));
+    nk_app_job_status status = wait_finished(NK_ERROR_IO);
+    TEST_ASSERT_TRUE(status.reanalysis);
+    TEST_ASSERT_EQUAL_UINT64(0, status.attempt);
+    provider_result = NK_OK;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_analysis_flow_retry(flow, NK_TEST_END_MS + 4, 0));
+    status = wait_finished(NK_OK);
+    TEST_ASSERT_TRUE(status.reanalysis);
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_analysis_flow_reanalyze(flow));
+    provider_result = NK_ERROR_IO;
+    status = wait_finished(NK_ERROR_IO);
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_analysis_flow_reset(flow));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_analysis_flow_status(flow, &status));
+    TEST_ASSERT_EQUAL_INT(NK_APP_JOB_IDLE, status.state);
+    TEST_ASSERT_FALSE(status.reanalysis);
+    TEST_ASSERT_FALSE(nk_android_analysis_flow_busy(flow));
+}
+
 int main(void) {
     if (!SDL_Init(0)) {
         return 1;
@@ -263,6 +346,10 @@ int main(void) {
     RUN_TEST(test_bad_clock_fails_without_fetching_key);
     RUN_TEST(test_quality_failed_is_saved_without_retry_state);
     RUN_TEST(test_destroy_waits_for_active_analysis);
+    RUN_TEST(test_startup_reanalysis_is_async_and_returns_latest);
+    RUN_TEST(test_reanalysis_failure_retries_whole_batch_and_keeps_atomicity);
+    RUN_TEST(test_current_startup_has_no_results_and_next_recording_still_works);
+    RUN_TEST(test_reanalysis_key_failure_can_retry_and_failed_reset_clears_mode);
     int result = UNITY_END();
     SDL_Quit();
     return result;

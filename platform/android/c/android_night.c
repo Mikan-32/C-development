@@ -14,12 +14,10 @@
 #include <stdio.h>
 #include <string.h>
 
-static const SDL_FRect start_button = {20.0f, 300.0f, 150.0f, 50.0f};
-static const SDL_FRect stop_button = {190.0f, 300.0f, 150.0f, 50.0f};
-static const SDL_FRect privacy_button = {20.0f, 438.0f, 320.0f, 25.0f};
-static const char *action_status = "Tap START to record accelerometer";
-static bool start_requested;
-static bool records_deleted;
+/*
+ * 診断ログの出力失敗は、計測・保存など本来の処理結果を変えない。
+ * このため、このファイルの__android_log_printの戻り値は使わない。
+ */
 
 /* 現在の実機確認画面・計測側で使っている固定目標。設定画面の値を接続する際はここへ渡す。 */
 #define NK_ANDROID_ANALYSIS_TARGET_MIN 420
@@ -27,6 +25,13 @@ static bool records_deleted;
 static nk_android_analysis_flow *analysis_flow;
 static nk_app_job_status last_analysis_status;
 static const SDL_FRect retry_button = {20.0f, 610.0f, 320.0f, 24.0f};
+
+static const SDL_FRect start_button = {20.0f, 300.0f, 150.0f, 50.0f};
+static const SDL_FRect stop_button = {190.0f, 300.0f, 150.0f, 50.0f};
+static const SDL_FRect privacy_button = {20.0f, 438.0f, 320.0f, 25.0f};
+static const char *action_status = "Tap START to record accelerometer";
+static bool start_requested;
+static bool records_deleted;
 
 static void SDLCALL notification_permission_result(void *userdata, const char *permission,
                                                    bool granted) {
@@ -40,7 +45,7 @@ void nk_android_night_ui_init(void) {
     action_status = "Tap START to record accelerometer";
     start_requested = false;
     records_deleted = false;
-    /* タッチ変換の補助設定なので、設定成否で計測を失敗扱いにしない。 */
+    /* タッチ変換の補助ヒント。設定成否によって計測の開始・停止を失敗扱いにしない。 */
     (void)SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
 }
 
@@ -65,6 +70,8 @@ nk_result nk_android_night_ui_analysis_init(void) {
     SDL_free(path);
     SDL_free(directory);
     if (result == NK_OK) {
+        /* DB復旧後に呼ばれる。読み取り・分析・保存は次のupdateから別スレッドで行う。 */
+        result = nk_android_analysis_flow_reanalyze(analysis_flow);
         last_analysis_status = (nk_app_job_status){0};
         nk_android_recording_set_saved_callback(nk_android_analysis_flow_notify_saved,
                                                 analysis_flow);
@@ -126,6 +133,24 @@ static const char *analysis_status_text(void) {
     if (analysis_flow == NULL || nk_android_analysis_flow_status(analysis_flow, &status) != NK_OK) {
         return "Analysis: unavailable";
     }
+    if (status.reanalysis) {
+        static char text[80];
+        if (status.state == NK_APP_JOB_RUNNING) {
+            if (status.total == 0) {
+                return "Reanalysis: checking records";
+            }
+            (void)SDL_snprintf(text, sizeof(text), "Reanalysis: running %zu/%zu", status.completed,
+                               status.total);
+            return text;
+        }
+        if (status.state == NK_APP_JOB_FAILED) {
+            return "Reanalysis: failed; tap RETRY";
+        }
+        if (status.state == NK_APP_JOB_IDLE) {
+            return "Reanalysis: queued";
+        }
+        return status.total == 0 ? "Analysis: up to date" : "Reanalysis: saved";
+    }
     switch (status.state) {
     case NK_APP_JOB_RUNNING:
         return "Analysis: running";
@@ -136,6 +161,13 @@ static const char *analysis_status_text(void) {
     default:
         return "Analysis: idle";
     }
+}
+
+static bool analysis_succeeded(void) {
+    nk_app_job_status status;
+    return analysis_flow != NULL && !nk_android_analysis_flow_busy(analysis_flow) &&
+           nk_android_analysis_flow_status(analysis_flow, &status) == NK_OK &&
+           status.state == NK_APP_JOB_SUCCEEDED && status.total > 0;
 }
 
 static nk_result request_start(nk_data *data) {
@@ -152,7 +184,14 @@ static nk_result request_start(nk_data *data) {
     if (nk_android_analysis_flow_busy(analysis_flow)) {
         return NK_ERROR_ALREADY_RUNNING;
     }
-
+    nk_app_job_status analysis_status;
+    result = nk_android_analysis_flow_status(analysis_flow, &analysis_status);
+    if (result != NK_OK) {
+        return result;
+    }
+    if (analysis_status.reanalysis && analysis_status.state == NK_APP_JOB_FAILED) {
+        return NK_ERROR_ALREADY_RUNNING;
+    }
     result =
         nk_data_has_versioned_consent(data, NK_DATA_CONSENT_CURRENT_VERSION_TEXT, &has_consent);
     if (result != NK_OK) {
@@ -194,13 +233,6 @@ static nk_result request_start(nk_data *data) {
 static bool contains(const SDL_FRect *button, float x, float y) {
     return x >= button->x && x < button->x + button->w && y >= button->y &&
            y < button->y + button->h;
-}
-
-static bool analysis_succeeded(void) {
-    nk_app_job_status status;
-    return analysis_flow != NULL && !nk_android_analysis_flow_busy(analysis_flow) &&
-           nk_android_analysis_flow_status(analysis_flow, &status) == NK_OK &&
-           status.state == NK_APP_JOB_SUCCEEDED;
 }
 
 /* SDLのAndroidダイアログはJNIのModified UTF-8を使う。補助文字はサロゲート対へ変換する。 */

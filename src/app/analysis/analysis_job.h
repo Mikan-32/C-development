@@ -4,6 +4,8 @@
 #include "feedback_generate.h"
 #include "night_analysis.h"
 
+#include <stdbool.h>
+
 typedef struct nk_app_analysis_job nk_app_analysis_job;
 
 typedef enum nk_app_job_state {
@@ -29,6 +31,10 @@ typedef struct nk_app_job_status {
     nk_result result;
     int64_t session_id;
     uint64_t attempt;
+    /* reanalysisのcompletedは処理済み件数。SUCCEEDEDになるまで保存は未確定。 */
+    bool reanalysis;
+    size_t total;
+    size_t completed;
 } nk_app_job_status;
 
 typedef struct nk_app_job_request {
@@ -42,6 +48,19 @@ typedef void (*nk_app_job_progress)(const nk_app_job_status *status, void *userd
 /* パスをコピーして所有する。*out_jobは事前にNULL。作成時にはDBを開かない。 */
 nk_result nk_app_analysis_job_create(const char *path, int64_t session_id,
                                      nk_app_analysis_job **out_job);
+
+/*
+ * 過去90日分の一括再分析ジョブ。作成時はDBを開かない。
+ * run時に未計算・版違い以降の計測を古い順に処理し、全件まとめて確定する。
+ * 処理失敗・COMMIT前のプロセス終了では全件を戻す。次のrun/起動で一覧を作り直す。
+ * 品質FAILEDは保存成功として扱い、同じ版なら再計算を繰り返さない。
+ * 取得時のsession.algo_ver・エポック・イベント・気分・同意・表示操作履歴は保持する。
+ * 過去のQ02は取得時の失敗として引き継ぎ、Q11など分析側の理由は再判定する。
+ * requestのanalysisフラグとfeedback.observationsは指定しない（0/NULL）。
+ * 計算時刻が保存済み結果より古い場合はARGUMENT。時刻を水増しして上書きしない。
+ * 対象なしはSUCCEEDED/total=0。resultsはARGUMENT。対象ありの結果は最後の計測。
+ */
+nk_result nk_app_analysis_job_create_reanalysis(const char *path, nk_app_analysis_job **out_job);
 
 /*
  * IDLEまたはFAILEDから同期実行する。スレッド作成はプラットフォーム側が担当する。
