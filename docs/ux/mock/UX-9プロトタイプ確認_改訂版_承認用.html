@@ -1,0 +1,781 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>ねむのき 試作</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap">
+<style>
+/* 配置: スマホ枠を中央に置き、右側に「試作用の操作」を置く。狭い画面では枠が画面いっぱいになり、操作は下に回る。 */
+/* 配色は UX-8 のトークン。標準=ダーク、豆電球モード=青い光を減らした暖色（任意） */
+:root{
+  --bg:#05070F; --phone:#0E1330; --card:#1A2147; --ink:#F2F3FA; --sub:#B8BCD8; --sub2:#9298C2; --line:#2F3870;
+  --accent:#F08CA8; --accent-ink:#F08CA8; --accent-soft:#232B5A; --on-accent:#2A1222;
+  --series:#7788EE; --navy:#232B5A; --on-navy:#F2F3FA; --track:#2C3566; --track-blue:#2C3566;
+  --warn:#F2C26B; --bad:#F09A6A; --ok:#5FD3A8; --ok-soft:#14353A; --bad-soft:#3A2A3A;
+  --light:#46538F; --deep:#7788EE; --awake:#D8A0B4; --violet:#A98EE0;
+  --night:#05070F; --nink:#8A7F9E; --knob:#F2F3FA; --curtain:#9298C2; --ts:1; --tst:1;
+  --font:"Noto Sans JP","Hiragino Sans","Yu Gothic",system-ui,sans-serif; color-scheme:dark}
+:root[data-theme="bulb"]{
+  --bg:#241808; --phone:#362412; --card:#463019; --ink:#FFFFFF; --sub:#E1DEDC; --sub2:#AFA7A0; --line:#6B4A28;
+  --accent:#E09145; --accent-ink:#F2A65A; --accent-soft:#54391D; --on-accent:#2B1805;
+  --series:#F2A65A; --navy:#54391D; --on-navy:#FFFFFF; --track:#5C3F21; --track-blue:#5C3F21;
+  --ok-soft:#2C3A24; --bad-soft:#4A2C1C; --light:#8A6A3A; --deep:#F2A65A; --awake:#E8B8A0;
+  --night:#120C05; --nink:#A08A70; --knob:#FFFFFF; --curtain:#AFA7A0}
+
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);font-size:15px;line-height:1.5;
+  padding-block:16px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.stage{display:flex;gap:28px;justify-content:center;align-items:flex-start;flex-wrap:wrap}
+.phone{position:relative;width:390px;max-width:100%;height:min(844px,calc(100dvh - 32px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)));min-height:560px;
+  display:flex;flex-direction:column;background:var(--phone);border:3px solid var(--line);border-radius:38px;overflow:hidden}
+.screen{flex:1;min-height:0;overflow-y:auto;padding:16px 14px 20px;display:flex;flex-direction:column;gap:10px}
+.tabs{flex:none;display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line);background:var(--phone)}
+.tab{position:relative;padding:14px 0 16px;background:none;border:0;color:var(--sub);font-size:14px}
+.tab[aria-current=page]{color:var(--ink);font-weight:700}
+.tab[aria-current=page]::before{content:"";position:absolute;top:-1px;left:22%;right:22%;height:3px;background:var(--accent)}
+@media (max-width:520px){.phone{border:0;border-radius:0}}
+
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.logo{font-size:22px;font-weight:700;line-height:1.2}
+.eyebrow{font-size:12px;color:var(--sub2)}
+.title{font-size:22px;font-weight:700;line-height:1.3;margin:0}
+.nav{display:flex;align-items:center;gap:8px;min-height:30px}
+.nav .t{flex:1;text-align:center;font-weight:700;font-size:16px;margin-right:48px}
+.back{background:none;border:0;color:var(--sub);padding:4px 2px;font-size:13px}
+.round{width:34px;height:34px;border-radius:50%;border:2px solid var(--ink);background:none;font-weight:700}
+.card{background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:12px 14px}
+.card.hi{background:var(--accent-soft);border-color:var(--accent);border-width:2px}
+.card h3{margin:0 0 6px;font-size:15px}
+.lab{font-size:12px;color:var(--sub2)}
+.row{display:flex;align-items:center;gap:10px}
+.sp{justify-content:space-between}
+.grow{flex:1;min-width:0}
+.btn{border:2px solid var(--ink);background:var(--card);border-radius:12px;padding:11px 14px;font-weight:700;text-align:center;width:100%}
+.btn.sm{width:auto;padding:6px 12px;font-size:13px;border-radius:999px;border-width:1.5px}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.btn.blue{border-color:var(--accent);color:var(--accent-ink)}
+.btn.danger{border-color:var(--bad);color:var(--bad);background:transparent}
+.btn.danger.fill{background:var(--bad);color:var(--on-accent)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.btn.soft{border-color:var(--line);font-weight:500}
+.pill{display:inline-block;padding:2px 10px;border-radius:999px;border:1.5px solid var(--accent);color:var(--accent-ink);font-size:12px;font-weight:700;white-space:nowrap}
+.pill.ok{border-color:var(--ok);color:var(--ok);background:var(--ok-soft)}
+.pill.bad{border-color:var(--bad);color:var(--bad);background:var(--bad-soft)}
+.pill.off{border-color:var(--line);color:var(--sub)}
+.pill.est{border-color:var(--line);color:var(--sub);font-weight:500;padding:0 6px;margin-left:4px}
+.seg{display:grid;grid-template-columns:1fr 1fr;border:2px solid var(--line);border-radius:999px;padding:3px;background:var(--card)}
+.seg button{border:0;background:none;border-radius:999px;padding:7px 0;color:var(--sub)}
+.seg button[aria-pressed=true]{background:var(--accent-soft);color:var(--ink);font-weight:700;box-shadow:inset 0 0 0 2px var(--accent)}
+.sw{position:relative;width:48px;height:28px;border-radius:999px;border:0;background:var(--track);flex:none}
+.sw i{position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:var(--knob);transition:transform .15s}
+.sw[aria-checked=true]{background:var(--accent)}
+.sw[aria-checked=true] i{transform:translateX(20px)}
+.ring{flex:none}
+.big{font-size:34px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
+.num{font-variant-numeric:tabular-nums}
+.band{border:1.5px dashed var(--line);border-radius:12px;padding:8px 12px;color:var(--sub);font-size:13px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.band.on{border-style:solid;border-color:var(--warn);color:var(--ink)}
+.res{display:flex;align-items:center;justify-content:space-between;gap:8px;border-radius:12px;padding:9px 12px;font-size:13px;background:var(--card);border:1.5px solid var(--line)}
+.res.ok{border-color:var(--ok)} .res.fail{border-color:var(--bad);background:var(--bad-soft)} .res.pend{border-color:var(--accent)} .res.unk{border-color:var(--warn)}
+.kv{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px}
+.kv b{display:block;font-size:15px}
+.bar{height:10px;border-radius:99px;background:var(--track);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--series)}
+.bar.w i{background:var(--warn)}
+.score-row{display:grid;grid-template-columns:64px 1fr 44px;gap:8px;align-items:center;font-size:12px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--sub)}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+.stagebar{position:relative;height:34px;border-radius:6px}
+.stagebar span{position:absolute;top:0;bottom:0}
+.axis{position:relative;height:18px;font-size:12px;color:var(--sub)}
+.axis em{position:absolute;transform:translateX(-50%);font-style:normal}
+.curtain{position:relative;width:104px;height:84px;border-radius:6px;overflow:hidden;background:var(--accent-soft);border:1.5px solid var(--accent);flex:none}
+.curtain i{position:absolute;top:0;bottom:0;background:var(--curtain);transition:width 1s ease}
+.curtain i:first-child{left:0}.curtain i:last-child{right:0}
+.dow{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.dow button{position:relative;aspect-ratio:1;border-radius:50%;border:2px solid var(--line);background:var(--card);font-weight:700;padding:0}
+.dow button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.dow button u{position:absolute;left:50%;bottom:-9px;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:var(--accent)}
+.chips{display:flex;gap:4px;flex-wrap:wrap}
+.chip{border:1.5px solid var(--line);background:var(--card);border-radius:999px;padding:2px 9px;font-size:12px}
+.chip[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent);font-weight:700}
+.alarm .time{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;background:none;border:0;padding:0;text-align:left}
+.alarm.off .time{color:var(--sub);opacity:.7}
+.trash{border:0;background:var(--track);border-radius:8px;width:30px;height:30px;color:var(--sub)}
+.add{border:2px dashed var(--accent);border-radius:12px;background:none;color:var(--accent-ink);font-weight:700;padding:11px}
+.navy{background:var(--navy);color:var(--on-navy);border-radius:14px;padding:14px;text-align:center}
+.navy .big{font-size:42px}
+input[type=text],input[type=time],select{border:1.5px solid var(--line);border-radius:10px;background:var(--phone);padding:8px 10px;min-width:0}
+input[type=text]{width:100%}
+input[type=range]{width:100%;accent-color:var(--accent)}
+.snd{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);width:100%;text-align:left}
+.snd[aria-pressed=true]{border:2px solid var(--accent);background:var(--accent-soft)}
+.ico{width:38px;height:38px;border-radius:10px;background:var(--track);display:grid;place-items:center;flex:none;font-size:17px}
+.play{width:34px;height:34px;border-radius:50%;border:0;background:var(--track);flex:none}
+.play.big{width:46px;height:46px;background:var(--navy);color:#fff;font-size:16px}
+.err{color:var(--bad);font-size:12.5px}
+.muted{color:var(--sub);font-size:12.5px}
+.menu{display:flex;justify-content:space-between;align-items:center;width:100%;text-align:left;background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:14px}
+.overlay{position:absolute;inset:0;z-index:20;display:flex;flex-direction:column;justify-content:center;gap:14px;padding:28px 22px;background:var(--night);color:var(--nink);text-align:center}
+.overlay .big{font-size:72px;font-weight:400}
+.overlay .btn{background:transparent;color:var(--nink);border-color:var(--nink)}
+.overlay .btn.primary{background:transparent;color:var(--nink)}
+.overlay [style*="opacity"]{opacity:1!important}
+.sheet{position:absolute;inset:0;z-index:15;background:#0006;display:flex;align-items:flex-end}
+.sheet>div{background:var(--phone);width:100%;border-radius:22px 22px 0 0;padding:18px 16px 20px;max-height:85%;overflow:auto;display:flex;flex-direction:column;gap:8px}
+.toast{position:absolute;left:14px;right:14px;bottom:74px;z-index:30;background:var(--ink);color:var(--phone);border-radius:12px;padding:10px 14px;font-size:13px;box-shadow:0 4px 16px #0004}
+.dev{width:300px;max-width:100%;display:flex;flex-direction:column;gap:10px;font-size:13px}
+.dev h2{margin:0;font-size:15px}
+.dev .btn{font-size:13px;padding:9px 12px}
+.dev label{display:flex;flex-direction:column;gap:4px}
+@media (prefers-reduced-motion:reduce){.curtain i,.sw i{transition:none}}
+
+/* ---- UX-8: 文字サイズ・動き・触れる大きさ ---- */
+.screen{zoom:var(--ts)} .tabs{zoom:var(--tst)}
+.btn,.btn.sm{min-height:48px}
+.btn.sm{padding:6px 14px}
+.tab{min-height:52px} .back{min-height:48px;min-width:48px}
+.round{width:48px;height:48px} .play{width:48px;height:48px} .play.big{width:56px;height:56px} .trash{width:48px;height:48px}
+.chip{min-height:48px;padding:2px 14px} .chips{gap:8px}
+.dow{gap:6px} .dow button{aspect-ratio:auto;min-height:48px;border-radius:24px}
+input[type=time],select{min-height:48px}
+.sw::after{content:"";position:absolute;inset:-10px -4px}
+.seg3{grid-template-columns:1fr 1fr 1fr}
+.seg button{min-height:48px}
+.dim{opacity:.45}
+.rg.anim{animation:rg .9s ease-out} @keyframes rg{from{stroke-dasharray:0 var(--c)}}
+.spin{width:24px;height:24px;border:3px solid var(--track);border-top-color:var(--series);border-radius:50%;animation:sp 1s linear infinite;flex:none}
+@keyframes sp{to{transform:rotate(360deg)}}
+.reduce *,.reduce *::before,.reduce *::after{animation:none!important;transition:none!important}
+.banner{display:flex;gap:10px;align-items:flex-start;border:1.5px solid var(--series);border-radius:14px;padding:10px 12px;background:var(--card)}
+.banner.warn{border-color:var(--bad);background:var(--bad-soft)}
+.banner .mk{width:26px;height:26px;border-radius:50%;border:2.5px solid var(--bad);color:var(--bad);display:grid;place-items:center;font-weight:700;flex:none}
+.hold{position:relative;width:96px;height:96px;margin:0 auto;border-radius:50%;border:0;background:transparent;color:var(--nink);touch-action:none;user-select:none}
+.hold svg{position:absolute;inset:0;width:100%;height:100%}
+.hold span{position:relative;font-weight:700}
+:root[data-theme="bulb"] .logo::after{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:#F5A94E;margin-left:8px;vertical-align:middle}
+.stline{font-size:12px;color:var(--sub2)}
+</style>
+
+<div class="stage">
+  <main class="phone" id="phone" aria-label="ねむのき 試作">
+    <div class="screen" id="screen"></div>
+    <nav class="tabs" id="tabs" aria-label="下部タブ">
+      <button class="tab" data-act="tab" data-v="home">ホーム</button>
+      <button class="tab" data-act="tab" data-v="rec">睡眠記録</button>
+      <button class="tab" data-act="tab" data-v="mode">睡眠モード</button>
+      <button class="tab" data-act="tab" data-v="set">設定</button>
+    </nav>
+    <div id="layer"></div>
+    <div id="toastbox"></div>
+  </main>
+  <aside class="dev" id="dev" aria-label="試作用の操作">
+    <h2>試作用の操作</h2>
+    <p class="muted" style="margin:0">この欄は動きを確かめるためのもので、アプリの画面ではありません。</p>
+    <label>次のカーテン操作の結果（1回だけ）
+      <select id="devResult"><option value="ok">成功（確認済み）</option><option value="fail">失敗</option><option value="unk">未確認</option></select>
+    </label>
+    <label>状態を出してみる（UX-7）
+      <select id="devSt">
+        <option value="none">通常</option>
+        <optgroup label="ホームの帯（1つだけ出る）">
+          <option value="sv">ST-SAVING 保存中</option><option value="an">ST-ANALYZING 分析中</option><option value="af">ST-ANALYSIS-FAILED 分析できなかった</option><option value="fl">ST-FAILED 取得できなかった</option><option value="in">ST-INSUFFICIENT データ不足</option><option value="ti">ST-TRACKING-INTERRUPTED 計測が止まった</option><option value="pe">ST-PERM-EXACT-ALARM 正確なアラームの許可なし</option><option value="ap">ST-AUTO-PAUSED 自動モードの一時停止</option>
+        </optgroup>
+        <optgroup label="ほかの場所">
+          <option value="ef">ST-EMPTY-FIRST 記録がまだない（ホーム）</option><option value="bl">ST-BATTERY-LOW 電池が少ない（睡眠モード）</option><option value="pm">ST-PERM-MIC マイクの許可なし（睡眠モード）</option><option value="pn">ST-PERM-NOTIF 通知の許可なし（睡眠モード）</option>
+        </optgroup>
+      </select>
+    </label>
+    <button class="btn" data-act="dev-meas">計測をはじめる（NT-02を見る）</button>
+    <button class="btn" data-act="dev-alarm">アラームを5秒後に鳴らす（NT-03を見る）</button>
+    <button class="btn soft" data-act="dev-reset">最初の状態に戻す</button>
+    <p class="muted" style="margin:0">現在時刻 <span id="clock" class="num"></span></p>
+    <p class="muted" style="margin:0">計測をはじめる入口は、まだ決まっていません。決まるまで、ここから動かします。</p>
+  </aside>
+</div>
+
+<script>
+(function(){
+'use strict';
+var DOW=['日','月','火','水','木','金','土'], MON=[1,2,3,4,5,6,0];
+var pad=function(n){return String(n).padStart(2,'0')};
+var hm=function(m){m=((m%1440)+1440)%1440;return pad(Math.floor(m/60))+':'+pad(m%60)};
+var dur=function(m){m=Math.max(0,Math.round(m));return Math.floor(m/60)+'時間'+pad(m%60)+'分'};
+var $=function(s,r){return (r||document).querySelector(s)};
+var esc=function(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})};
+var tmin=function(s){var p=s.split(':');return (+p[0])*60+(+p[1])};
+
+/* ---------- 保存する状態 ---------- */
+var KEY='nemunoki-proto-v1';
+function defaults(){return {
+  alarms:[{id:1,time:'07:00',days:[1,2,3,4,5],on:true},{id:2,time:'08:30',days:[0,6],on:true},{id:3,time:'07:30',days:[3],on:false}],
+  nextId:4, snoozeMin:5, snoozeOn:true, vib:true, sound:'asa',
+  pos:60, conn:{ok:true,tail:'a1b2',device:'寝室のカーテン（Curtain 3）'},
+  auto:{on:false,perm:false},
+  sched:{openT:'07:00',closeT:'23:00',openOn:true,closeOn:false,scope:'daily'},
+  goal:'23:00', log:[
+    {at:'今朝 07:00',text:'自動で開けました（確認済み）'},
+    {at:'昨夜 23:05',text:'手動で閉めました（確認済み）'},
+    {at:'昨朝 07:00',text:'開けられませんでした（失敗）'}],
+  moods:{}, deleted:[], volume:45, timerOpt:'30', track:'rain', ts:'1', reduce:false, theme:'dark', moodShow:true
+};}
+var S=defaults();
+try{var raw=localStorage.getItem(KEY);if(raw){var o=JSON.parse(raw);for(var k in o)S[k]=o[k]}}catch(e){}
+function applyPrefs(){var h=document.documentElement;h.setAttribute('data-theme',S.theme==='bulb'?'bulb':'dark');h.style.setProperty('--ts',S.ts);h.style.setProperty('--tst',String(1+(parseFloat(S.ts)-1)/2));h.classList.toggle('reduce',!!S.reduce)}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+
+/* ---------- 保存しない状態 ---------- */
+var U={r:'home',recMode:'day',dayK:0,weekO:0,detailK:0,mode:'music',selDow:new Date().getDay(),
+  editId:null,sndOpen:false,more:false,op:null,devResult:'ok',ring:null,meas:null,
+  playing:false,elapsed:0,timerEnd:null,
+  c2:{stage:'input',token:'',secret:'',err:'',sel:0,confirm:false,found:[]},
+  st:'none',anim:true,moodOpen:false,delAsk:false,permOpen:false,help:false,fired:{},snoozeAt:null,testAt:null,snoozeCount:0};
+
+/* ---------- 睡眠データ（見本。計測の代わりに日付から作る） ---------- */
+function rng(seed){return function(){seed=(seed*1664525+1013904223)%4294967296;return seed/4294967296}}
+function kDate(k){var d=new Date();d.setHours(0,0,0,0);d.setDate(d.getDate()-k);return d}
+function dKey(d){return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())}
+var NC={};
+var ITEMS=[['睡眠時間',30],['寝つき',15],['連続性',25],['効率',15],['規則性',15]];
+function night(k){
+  var d=kDate(k), key=dKey(d);
+  if(S.deleted.indexOf(key)>=0) return {k:k,key:key,date:d,status:'none',deleted:true};
+  if(k<0||k>27||k%7===4) return {k:k,key:key,date:d,status:'none'};
+  if(NC[key]) return NC[key];
+  var r=rng(d.getFullYear()*10000+(d.getMonth()+1)*100+d.getDate()+7);
+  var bed=22*60+40+Math.floor(r()*100), wake=1440+6*60+10+Math.floor(r()*70);
+  if(k===0){bed=23*60+10;wake=1440+6*60+50}
+  var lat=5+Math.floor(r()*25), bins=[], t, nAwake=0, i=0;
+  for(t=bed;t<wake;t+=10,i++){
+    var ph=(t-bed)/(wake-bed), u=r(), st;
+    if(i<Math.ceil(lat/10)) st=0;
+    else if(u>0.955){st=0;nAwake++}
+    else if(u<0.40*(1.25-ph*1.25)) st=2;
+    else st=1;
+    bins.push({t:t,st:st});
+  }
+  var gapMin=0, short=(k%7===3);
+  bins.forEach(function(b){
+    var g=false;
+    if(k===0&&b.t>=1440+4*60+30&&b.t<1440+5*60+20) g=true;
+    if(short&&b.t>=1440+1*60&&b.t<1440+3*60+30) g=true;
+    if(g){b.st=-1;gapMin+=10}
+  });
+  var cnt=function(s){return bins.filter(function(b){return b.st===s}).length*10};
+  var inBed=wake-bed, awakeM=cnt(0), deep=cnt(2), light=cnt(1), asleep=deep+light;
+  var eff=asleep/Math.max(1,(inBed-gapMin));
+  var midWake=Math.max(0,Math.round((awakeM-lat)/10));
+  var sc=[
+    Math.round(30*Math.min(1,asleep/420)),
+    Math.round(15-Math.min(15,Math.max(0,(lat-10)*0.5))),
+    Math.max(0,25-midWake*5),
+    Math.round(15*Math.min(1,Math.max(0,(eff-0.70)/0.20))),
+    Math.max(0,15-Math.round(Math.abs(bed-23*60)/10))
+  ];
+  var ev=[];
+  for(var e=0;e<5;e++){ev.push({t:bed+Math.floor(r()*(wake-bed)),c:['--warn','--bad','--accent','--violet','--warn'][e]})}
+  ev.push({t:wake-10,c:'--ok'});
+  var n={k:k,key:key,date:d,status:short?'short':'ok',bed:bed,wake:wake,bins:bins,lat:lat,inBed:inBed,asleep:asleep,
+    deep:deep,light:light,awakeM:awakeM,midWake:midWake,midWakeMin:midWake*10,eff:Math.round(eff*100),gapMin:gapMin,
+    turns:15+Math.floor(r()*30),resp:13+Math.floor(r()*4),sc:sc,score:sc.reduce(function(a,b){return a+b},0),ev:ev};
+  var low=0,lr=2;sc.forEach(function(v,j){var q=v/ITEMS[j][1];if(q<lr){lr=q;low=j}});n.low=low;
+  NC[key]=n;return n;
+}
+function labelOf(s){return s>=85?'とても良い':s>=70?'良い':s>=55?'ふつう':'回復を優先'}
+function usable(n){return n.status!=='none'}
+function prevDiff(n){var p=night(n.k+1);return usable(p)?n.score-p.score:null}
+var TIPS=[
+ {fb:'睡眠時間が少し短めでした。今夜は目標の就寝時刻を守ってみましょう。',basis:'睡眠時間が7時間に届かない夜が続いています',habit:'就寝の30分前に画面を見るのをやめてみませんか',cur:'カーテンを開ける時刻を、アラームの10分前に変えてみませんか'},
+ {fb:'寝つくまでに時間がかかりました。寝る前に音を流してみましょう。',basis:'寝つくまでに15分以上かかっています',habit:'睡眠モードの音を、就寝の前から流してみませんか',cur:'カーテンを閉める時刻を、就寝の30分前に変えてみませんか'},
+ {fb:'途中で目が覚めた回数が多めでした。寝室の光や音を見直してみましょう。',basis:'夜中に目が覚めた回数が多い傾向があります',habit:'寝る1時間前に部屋の照明を落としてみませんか',cur:'就寝前にカーテンを閉めて、外の光を防いでみませんか'},
+ {fb:'寝床にいた時間のわりに、眠れていた時間が短めでした。',basis:'寝床にいる時間に対して、眠っている時間の割合が低めです',habit:'眠くなってから寝床に入ってみませんか',cur:'就寝の時刻を、少しだけ遅らせてみませんか'},
+ {fb:'就寝の時刻にばらつきがありました。毎晩同じ時刻を目標にしてみましょう。',basis:'就寝の時刻が日によって大きく変わっています',habit:'目標の就寝時刻に、毎晩スマホの通知を鳴らしてみませんか',cur:'カーテンを閉める時刻を、毎日同じにしてみませんか'}
+];
+
+/* ---------- 音（WebAudioで作る） ---------- */
+var AC=null,NB={},SND=null,ringTimer=null;
+function ac(){if(!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}}
+  if(AC&&AC.state==='suspended'){try{AC.resume()}catch(e){}}return AC}
+function nbuf(type){var c=ac();if(!c)return null;if(NB[type])return NB[type];
+  var len=c.sampleRate*3,b=c.createBuffer(1,len,c.sampleRate),d=b.getChannelData(0),l=0,b0=0,b1=0,b2=0;
+  for(var i=0;i<len;i++){var w=Math.random()*2-1;
+    if(type==='white')d[i]=w*0.5;
+    else if(type==='brown'){l=(l+0.02*w)/1.02;d[i]=l*3.5}
+    else{b0=0.99765*b0+w*0.099;b1=0.963*b1+w*0.2965;b2=0.57*b2+w*1.0426;d[i]=(b0+b1+b2+w*0.1848)*0.2}}
+  NB[type]=b;return b}
+var TRACKS=[
+ {id:'rain',name:'静かな雨',cat:'雨音',len:45,ico:'☂'},
+ {id:'wave',name:'穏やかな波',cat:'自然音',len:60,ico:'≋'},
+ {id:'cloud',name:'夜の雲',cat:'アンビエント',len:30,ico:'☁'},
+ {id:'wind',name:'森の風',cat:'自然音',len:60,ico:'♣',more:1},
+ {id:'brown',name:'深い夜',cat:'ブラウンノイズ',len:45,ico:'●',more:1},
+ {id:'white',name:'ホワイトノイズ',cat:'ノイズ',len:30,ico:'◇',more:1}];
+function trackOf(id){return TRACKS.filter(function(t){return t.id===id})[0]||TRACKS[0]}
+function vg(){return Math.pow(S.volume/100,2)*0.6}
+function filt(c,type,f,q){var x=c.createBiquadFilter();x.type=type;x.frequency.value=f;if(q)x.Q.value=q;return x}
+function startSound(id){
+  stopSound(0);var c=ac();if(!c)return;
+  var out=c.createGain();out.gain.value=0;out.connect(c.destination);var nodes=[];
+  function src(t){var s=c.createBufferSource();s.buffer=nbuf(t);s.loop=true;s.start();nodes.push(s);return s}
+  function lfo(freq,depth,param){var o=c.createOscillator();o.frequency.value=freq;var g=c.createGain();g.gain.value=depth;o.connect(g);g.connect(param);o.start();nodes.push(o)}
+  if(id==='rain'){src('white').connect(filt(c,'highpass',900)).connect(filt(c,'lowpass',7000)).connect(out)}
+  else if(id==='wave'){var g=c.createGain();g.gain.value=0.6;src('brown').connect(filt(c,'lowpass',700)).connect(g).connect(out);lfo(0.1,0.45,g.gain)}
+  else if(id==='cloud'){src('pink').connect(filt(c,'lowpass',600)).connect(out);
+    [110,165,220].forEach(function(f,i){var o=c.createOscillator();o.frequency.value=f*(1+i*0.002);var g=c.createGain();g.gain.value=0.05;o.connect(g).connect(out);o.start();nodes.push(o)})}
+  else if(id==='wind'){var g2=c.createGain();g2.gain.value=0.6;src('pink').connect(filt(c,'bandpass',500,0.8)).connect(g2).connect(out);lfo(0.07,0.4,g2.gain)}
+  else if(id==='brown'){src('brown').connect(out)}
+  else{src('white').connect(out)}
+  out.gain.setTargetAtTime(vg(),c.currentTime,0.6);
+  SND={out:out,nodes:nodes,id:id};
+}
+function stopSound(fade){
+  if(!SND)return;var s=SND;SND=null;var c=AC;
+  try{s.out.gain.setTargetAtTime(0,c.currentTime,fade===0?0.01:0.3)}catch(e){}
+  setTimeout(function(){s.nodes.forEach(function(n){try{n.stop()}catch(e){}});try{s.out.disconnect()}catch(e){}},fade===0?50:1200)}
+function setVol(){if(SND&&AC)SND.out.gain.setTargetAtTime(vg(),AC.currentTime,0.1)}
+function tone(f,t0,d,type,peak,f2){var c=ac();if(!c)return;var o=c.createOscillator(),g=c.createGain();o.type=type||'sine';o.frequency.setValueAtTime(f,c.currentTime+t0);
+  if(f2)o.frequency.linearRampToValueAtTime(f2,c.currentTime+t0+d);
+  g.gain.setValueAtTime(0,c.currentTime+t0);g.gain.linearRampToValueAtTime(peak||0.18,c.currentTime+t0+0.03);g.gain.exponentialRampToValueAtTime(0.001,c.currentTime+t0+d);
+  o.connect(g).connect(c.destination);o.start(c.currentTime+t0);o.stop(c.currentTime+t0+d+0.05)}
+var ASND=[{id:'asa',name:'朝のひかり'},{id:'tori',name:'小鳥'},{id:'bell',name:'ベル'}];
+function playAlarm(id){
+  if(id==='asa'){[523,659,784,1047].forEach(function(f,i){tone(f,i*0.28,0.9,'sine',0.16)})}
+  else if(id==='tori'){for(var i=0;i<4;i++)tone(2200,i*0.22,0.16,'sine',0.1,3200)}
+  else{tone(880,0,1.4,'triangle',0.18);tone(1320,0,1.0,'triangle',0.1);tone(880,0.7,1.4,'triangle',0.18)}}
+function trySample(){var t=trackOf(S.track);if(SND){return}startSound(t.id);setTimeout(function(){if(!U.playing)stopSound()},3000)}
+
+/* ---------- カーテン ---------- */
+function stamp(){var d=new Date();return pad(d.getHours())+':'+pad(d.getMinutes())}
+function logAt(){var d=new Date(),h=d.getHours();return (h<12?'今朝 ':'今日 ')+stamp()}
+function pushLog(text){S.log.unshift({at:logAt(),text:text});S.log=S.log.slice(0,5);save()}
+function verb(t){return t===100?'開け':t===0?'閉め':t+'%にし'}
+function sendCurtain(target,src){
+  var mode=U.devResult;U.devResult='ok';var sel=$('#devResult');if(sel)sel.value='ok';
+  var pre=src==='auto'?'自動で':src==='sched'?'予約で':'手動で';
+  U.op={state:'pend',target:target,text:verb(target)+'ています'};R(true);
+  setTimeout(function(){
+    if(!S.conn.ok){U.op={state:'fail',target:target,text:verb(target)+'られませんでした',why:'カーテンがつながっていません',src:src};pushLog(pre+verb(target)+'られませんでした（失敗）')}
+    else if(mode==='fail'){U.op={state:'fail',target:target,text:verb(target)+'られませんでした',why:'ハブから返事がありません。ネットワークを確かめてください',src:src};pushLog(pre+verb(target)+'られませんでした（失敗）')}
+    else if(mode==='unk'){U.op={state:'unk',target:target,text:verb(target)+'る命令を送りました',src:src};pushLog(pre+verb(target)+'る命令を送りました（未確認）')}
+    else{S.pos=target;U.op={state:'ok',target:target,text:verb(target)+'ました',at:stamp(),src:src};pushLog(pre+verb(target)+'ました（確認済み）')}
+    save();R(true);
+  },1100);
+}
+function checkCurtain(){U.op={state:'pend',target:U.op.target,text:'確認しています'};R(true);
+  setTimeout(function(){S.pos=U.op.target;U.op={state:'ok',target:U.op.target,text:verb(U.op.target)+'ました',at:stamp()};pushLog('手動で'+verb(U.op.target)+'ました（確認済み）');save();R(true)},900)}
+function resHtml(){
+  var o=U.op;if(!o)return '<div class="res"><span class="muted">直近の結果はまだありません</span></div>';
+  if(o.state==='pend')return '<div class="res pend" role="status"><span>'+esc(o.text)+'…</span><span class="pill">依頼中</span></div>';
+  if(o.state==='ok')return '<div class="res ok" role="status"><span><b>'+esc(o.text)+'</b>（'+o.at+' 確認）</span><span class="pill ok">確認済み</span></div>';
+  if(o.state==='unk')return '<div class="res unk" role="status"><span>'+esc(o.text)+'。まだ確認できていません</span><button class="btn sm blue" data-act="c-check">確認する</button></div>';
+  return '<div class="res fail" role="alert"><span><b>'+esc(o.text)+'</b><br><span class="muted">'+esc(o.why)+'</span></span><button class="btn sm blue" data-act="c-retry">もう一度</button></div>';
+}
+
+/* ---------- アラーム ---------- */
+function daysText(a){if(a.days.length===7)return '毎日';return MON.filter(function(d){return a.days.indexOf(d)>=0}).map(function(d){return DOW[d]}).join('・')}
+function nextAlarm(){
+  var now=new Date(),best=null;
+  S.alarms.forEach(function(a){if(!a.on)return;var m=tmin(a.time);
+    for(var i=0;i<8;i++){var d=new Date(now);d.setDate(now.getDate()+i);d.setHours(Math.floor(m/60),m%60,0,0);
+      if(d>now&&a.days.indexOf(d.getDay())>=0){if(!best||d<best)best=d;break}}});
+  if(U.snoozeAt&&(!best||U.snoozeAt<best))best=U.snoozeAt;
+  return best}
+function nextText(){var d=nextAlarm();if(!d)return {t:'--:--',s:'オンのアラームがありません'};
+  var now=new Date(),diff=Math.round((d-now)/60000),
+      day=d.toDateString()===now.toDateString()?'今日':(d.getDate()===now.getDate()+1&&d.getMonth()===now.getMonth()?'あす':(d.getMonth()+1)+'/'+d.getDate());
+  return {t:hm(d.getHours()*60+d.getMinutes()),s:day+'（'+DOW[d.getDay()]+'）・あと'+Math.floor(diff/60)+'時間'+pad(diff%60)+'分'}}
+function startRing(label){
+  U.ring={label:label,n:U.snoozeCount};
+  ringBeat();ringTimer=setInterval(ringBeat,2600);R(true)}
+function ringBeat(){playAlarm(S.sound);if(S.vib&&navigator.vibrate){try{navigator.vibrate([300,150,300])}catch(e){}}}
+function stopRing(){clearInterval(ringTimer);ringTimer=null;U.ring=null;U.snoozeAt=null;U.snoozeCount=0;try{navigator.vibrate&&navigator.vibrate(0)}catch(e){}}
+function wokeUp(){ // 起きた/止めた
+  var wasMeas=!!U.meas;U.meas=null;
+  if(S.auto.on&&wasMeas)sendCurtain(100,'auto')}
+
+/* ---------- 計測 ---------- */
+function startMeas(){U.meas={start:Date.now()};if(S.auto.on&&S.conn.ok)sendCurtain(0,'auto');R(true)}
+
+/* ---------- 時間のうごき ---------- */
+function tick(){
+  var now=new Date(),mm=now.getHours()*60+now.getMinutes(),ds=dKey(now)+' '+mm;
+  $('#clock').textContent=pad(now.getHours())+':'+pad(now.getMinutes())+':'+pad(now.getSeconds());
+  if(!U.ring){
+    S.alarms.forEach(function(a){
+      if(a.on&&a.days.indexOf(now.getDay())>=0&&tmin(a.time)===mm&&!U.fired['a'+a.id+ds]){U.fired['a'+a.id+ds]=1;startRing(a.time)}});
+    if(U.snoozeAt&&now>=U.snoozeAt){U.snoozeAt=null;startRing('スヌーズ')}
+    if(U.testAt&&now>=U.testAt){U.testAt=null;startRing('テスト')}
+  }
+  if(S.auto.on&&S.conn.ok){
+    S.alarms.forEach(function(a){if(a.on&&a.days.indexOf(now.getDay())>=0&&((tmin(a.time)-10+1440)%1440)===mm&&!U.fired['p'+a.id+ds]){U.fired['p'+a.id+ds]=1;sendCurtain(100,'auto')}})}
+  var sc=S.sched,wk=now.getDay()>=1&&now.getDay()<=5,okDay=sc.scope==='daily'||wk;
+  if(S.conn.ok&&okDay){
+    if(sc.openOn&&tmin(sc.openT)===mm&&!U.fired['so'+ds]){U.fired['so'+ds]=1;sendCurtain(100,'sched')}
+    if(sc.closeOn&&tmin(sc.closeT)===mm&&!U.fired['sc'+ds]){U.fired['sc'+ds]=1;sendCurtain(0,'sched')}}
+  if(U.playing){U.elapsed+=1;var t=trackOf(S.track);
+    if(U.elapsed>=t.len*60){var i=TRACKS.indexOf(t);setTrack(TRACKS[(i+1)%TRACKS.length].id,true)}
+    if(U.timerEnd&&Date.now()>=U.timerEnd){U.playing=false;U.timerEnd=null;stopSound();R(true);toast('スリープモードの時間になったので、音を止めました')}}
+  live();
+}
+function live(){
+  var e=$('#prog');if(e){var t=trackOf(S.track),p=Math.min(100,U.elapsed/(t.len*60)*100);e.style.width=p+'%';$('#el').textContent=mmss(U.elapsed);$('#rem').textContent=mmss(t.len*60-U.elapsed)}
+  var tm=$('#tleft');if(tm)tm.textContent=U.playing&&U.timerEnd?'あと '+mmss(Math.max(0,Math.round((U.timerEnd-Date.now())/1000))):'';
+  var m=$('#measEl');if(m&&U.meas)m.textContent=mmss(Math.floor((Date.now()-U.meas.start)/1000));
+  var n=$('#nextT');if(n){var x=nextText();n.textContent=x.t;$('#nextS').textContent=x.s}
+}
+function mmss(s){s=Math.max(0,s);var h=Math.floor(s/3600),m=Math.floor(s%3600/60);return (h?h+':'+pad(m):m)+':'+pad(s%60)}
+function setTrack(id,keep){S.track=id;U.elapsed=0;if(U.playing)startSound(id);save();if(!keep)R(true);else R(true)}
+function timerEndFor(opt){if(opt==='dawn'){var d=nextAlarm();return d?d.getTime():Date.now()+8*3600000}return Date.now()+(+opt)*60000}
+
+/* ---------- 画面の部品 ---------- */
+function ringSvg(v){var r=46,c=2*Math.PI*r,p=c*v/100,col=v>=70?'var(--ok)':v>=55?'var(--warn)':'var(--bad)';
+  return '<svg class="ring" viewBox="0 0 112 112" role="img" aria-label="睡眠スコア '+v+'点" style="width:112px;height:112px"><circle cx="56" cy="56" r="46" fill="none" stroke="var(--track-blue)" stroke-width="10"/><circle class="rg'+(U.anim&&!S.reduce?' anim':'')+'" style="--c:'+c+'" cx="56" cy="56" r="46" fill="none" stroke="'+col+'" stroke-width="10" stroke-linecap="round" stroke-dasharray="'+p+' '+c+'" transform="rotate(-90 56 56)"/><text x="56" y="69" text-anchor="middle" font-size="40" font-weight="700" fill="var(--ink)" style="font-variant-numeric:tabular-nums">'+v+'</text></svg>'}
+function sw(on,act,extra,label){return '<button class="sw" role="switch" aria-checked="'+on+'" aria-label="'+esc(label||'')+'" data-act="'+act+'" '+(extra||'')+'><i></i></button>'}
+function dayTitle(n){var d=n.date,p=new Date(d);p.setDate(d.getDate()-1);
+  return (p.getMonth()+1)+'月'+p.getDate()+'日（'+DOW[p.getDay()]+'）の夜 → '+(d.getMonth()+1)+'月'+d.getDate()+'日（'+DOW[d.getDay()]+'）の朝'}
+function certain(n){return n.status==='ok'?['分析可能','ok']:n.status==='short'?['分析不足','warn']:['取得失敗','bad']}
+function feedback(n){var t=TIPS[n.low];return (n.status==='short'?'計測できなかった時間が長く、参考値です。':labelOf(n.score)+'の夜でした。')+t.fb}
+function stageBand(n){
+  var s0=Math.floor(n.bed/60)*60,e0=Math.ceil(n.wake/60)*60,tot=e0-s0,h='',ax='';
+  n.bins.forEach(function(b){
+    var l=(b.t-s0)/tot*100,w=10/tot*100;
+    var st=b.st===-1?'border:1.5px dashed var(--gap,#9aa0aa);background:transparent':'background:'+(b.st===2?'var(--deep)':b.st===1?'var(--light)':'var(--awake)');
+    h+='<span style="left:'+l+'%;width:'+(w+0.15)+'%;'+st+'"></span>'});
+  var stp=tot/60>6?120:60;for(var t=s0;t<=e0;t+=stp)ax+='<em style="left:'+((t-s0)/tot*100)+'%">'+(Math.floor(t/60)%24)+'時</em>';
+  return '<div class="stagebar" style="background:var(--track)" role="img" aria-label="睡眠段階の帯">'+h+'</div><div class="axis">'+ax+'</div>'+
+    '<div class="legend"><span><i style="background:var(--light)"></i>浅い睡眠</span><span><i style="background:var(--deep)"></i>深い睡眠</span><span><i style="background:var(--awake)"></i>覚醒</span><span><i style="border:1.5px dashed var(--sub);background:none"></i>取得なし</span></div>'}
+function stageChart(n){
+  var s0=Math.floor(n.bed/60)*60,e0=Math.ceil(n.wake/60)*60,tot=e0-s0,X0=44,W=280,Y={0:22,1:58,2:94};
+  function x(t){return X0+(t-s0)/tot*W}
+  var g='',lab='<text x="2" y="26" font-size="12" fill="var(--sub)">覚醒</text><text x="2" y="62" font-size="12" fill="var(--sub)">浅い</text><text x="2" y="98" font-size="12" fill="var(--sub)">深い</text>';
+  for(var t=s0;t<=e0;t+=60){g+='<line x1="'+x(t)+'" x2="'+x(t)+'" y1="14" y2="104" stroke="var(--line)" stroke-width=".7"/><text x="'+x(t)+'" y="118" font-size="12" text-anchor="middle" fill="var(--sub)">'+(Math.floor(t/60)%24)+'時</text>'}
+  var d='',prev=null,gs=null,gaps='';
+  n.bins.forEach(function(b){
+    if(b.st===-1){if(gs===null)gs=b.t;prev=null;return}
+    if(gs!==null){gaps+='<rect x="'+x(gs)+'" y="14" width="'+(x(b.t)-x(gs))+'" height="90" fill="none" stroke="var(--sub)" stroke-dasharray="3 3"/><text x="'+(x(gs)+(x(b.t)-x(gs))/2)+'" y="62" font-size="12" fill="var(--sub)" text-anchor="middle">取得なし</text>';gs=null}
+    d+=(prev===null?'M':'L')+x(b.t)+' '+Y[b.st]+' L'+x(b.t+10)+' '+Y[b.st];prev=b.st});
+  if(gs!==null){var ex=x(n.bins[n.bins.length-1].t+10);gaps+='<rect x="'+x(gs)+'" y="14" width="'+(ex-x(gs))+'" height="90" fill="none" stroke="var(--sub)" stroke-dasharray="3 3"/>'}
+  var ev=n.ev.map(function(e){return '<circle cx="'+x(e.t)+'" cy="7" r="3.5" fill="var('+e.c+')"/>'}).join('');
+  return '<svg viewBox="0 0 330 124" width="100%" role="img" aria-label="睡眠段階の推移">'+g+lab+gaps+'<path d="'+d+'" fill="none" stroke="var(--series)" stroke-width="2.4" stroke-linejoin="round"/>'+ev+'</svg>'}
+
+/* ---------- 画面 ---------- */
+var V={};
+var BAN={
+ sv:['info','記録を保存しています','',null],
+ an:['info','昨夜の記録を分析しています','前回の結果を薄く表示しています',null],
+ af:['warn','分析を完了できませんでした','データは保存されています',['もう一度分析する','retry-an']],
+ fl:['warn','昨夜の記録を取得できませんでした','計測が途中で止まった可能性があります（文言は仮）',null],
+ 'in':['warn','昨夜は記録が足りず、参考値です','スマホの置き方を確かめると、記録が増えます（文言は仮）',['置き方を確かめる','ban-toast']],
+ ti:['warn','計測が止まっています','アプリが停止しました',['計測を再開する','dev-meas']],
+ pe:['warn','正確なアラームの許可がオフです','アラームと自動モードが使えません',['設定を開く','ban-perm']],
+ ap:['warn','自動モードを一時停止しています','理由：カーテンにつながっていません',['直し方を見る','ban-fix']]};
+var NTC={bl:['電池が残り15%です','充電しながら計測すると、朝まで記録できます',null],pm:['マイクがオフのため、いびきは記録されません','',['マイクを許可','ban-toast']],pn:['通知がオフのため、計測中の表示とアラームの通知が出ません','',['通知を許可','ban-toast']]};
+function banHtml(k){var b=BAN[k];if(!b)return '';
+  return '<div class="banner '+b[0]+'" role="'+(b[0]==='warn'?'alert':'status')+'">'+(b[0]==='warn'?'<span class="mk" aria-hidden="true">!</span>':'<span class="spin" aria-hidden="true"></span>')+'<div class="grow"><b>'+esc(b[1])+'</b>'+(b[2]?'<div class="muted">'+esc(b[2])+'</div>':'')+(b[3]?'<button class="btn sm blue" style="margin-top:6px" data-act="'+b[3][1]+'">'+esc(b[3][0])+'</button>':'')+'</div></div>'}
+function ntcHtml(){var n=NTC[U.st];if(!n)return '';
+  return '<div class="card row" style="border-color:var(--bad)"><span class="mk" style="width:26px;height:26px;border-radius:50%;border:2.5px solid var(--bad);color:var(--bad);display:grid;place-items:center;font-weight:700;flex:none" aria-hidden="true">!</span><div class="grow"><b>'+esc(n[0])+'</b>'+(n[1]?'<div class="muted">'+esc(n[1])+'</div>':'')+'</div>'+(n[2]?'<button class="btn sm blue" data-act="'+n[2][1]+'">'+esc(n[2][0])+'</button>':'')+'</div>'}
+
+V.home=function(){
+  var n=night(0),ok=usable(n),d=new Date();
+  var forced=BAN[U.st]?banHtml(U.st):'',dim=(U.st==='an'||U.st==='sv')?' dim':'';
+  var band=forced||(!S.conn.ok?'<div class="band on"><span>カーテンがつながっていません</span><button class="btn sm blue" data-act="go" data-v="connect">つなぐ</button></div>':
+    (!ok?'<div class="band on"><span>昨夜の記録がありません</span></div>':''));
+  var card=U.st==='ef'?'<div class="card"><b>今夜から記録できます</b><p class="muted" style="margin:4px 0 10px">寝る前に「おやすみ」を押してください</p><button class="btn primary" data-act="dev-meas">おやすみを始める</button></div>':ok?'<div class="card hi"><div class="row sp"><span class="lab">睡眠スコア</span><span class="pill">'+(n.status==='short'?'参考値':labelOf(n.score))+'</span></div>'+
+    '<div class="row" style="margin-top:4px">'+ringSvg(n.score)+'<div class="grow"><div>睡眠時間　<b>'+dur(n.asleep)+'</b></div><div class="num lab" style="color:var(--ink)">'+hm(n.bed)+' → '+hm(n.wake)+'</div><div>前日比　<b>'+(prevDiff(n)===null?'—':(prevDiff(n)>=0?'+':'')+prevDiff(n)+'点')+'</b></div></div></div></div>'+
+    '<button class="btn" data-act="open-detail" data-k="0">詳しく見る</button>':
+    '<div class="card"><div class="lab">睡眠スコア</div><div class="big">—</div><div class="muted">記録ができると、ここに昨夜のスコアが出ます</div></div>';
+  var fb=ok?'<div class="card"><div class="lab">AIフィードバック</div><div style="font-weight:700;margin-top:2px">'+esc(feedback(n))+'</div></div>':'<div class="card"><div class="lab">AIフィードバック</div><div class="muted">記録がない夜は、フィードバックが出ません</div></div>';
+  return '<header class="head"><div><div class="logo">ねむのき</div><div class="eyebrow">'+(d.getMonth()+1)+'月'+d.getDate()+'日（'+DOW[d.getDay()]+'）の朝</div></div><button class="round" data-act="help" aria-label="使い方を見る">?</button></header>'+
+    band+'<div class="'+dim.trim()+'" style="display:grid;gap:10px">'+(U.st==='ef'?'':'')+card+(U.st==='ef'?'':fb)+'</div>'+
+    '<div class="card row" style="text-align:center"><div class="grow"><div class="lab">今夜の目標</div><b>就寝 '+S.goal+'</b></div><div style="width:1px;align-self:stretch;background:var(--line)"></div><div class="grow"><div class="lab">機器の接続状態</div><b style="color:'+(S.conn.ok?'var(--ok)':'var(--bad)')+'">'+(S.conn.ok?'接続中':'未接続')+'</b></div></div>'+
+    '<div class="row"><button class="btn" data-act="c-open">開ける</button><button class="btn" data-act="c-close">閉じる</button></div>'+resHtml()};
+V.rec=function(){
+  var seg='<div class="seg" role="group" aria-label="日と週の切り替え"><button data-act="rec-mode" data-v="day" aria-pressed="'+(U.recMode==='day')+'">日</button><button data-act="rec-mode" data-v="week" aria-pressed="'+(U.recMode==='week')+'">週</button></div>';
+  return U.recMode==='day'?seg+dayView():seg+weekView()};
+function dayView(){
+  var n=night(U.dayK),d=n.date;
+  var nav='<div class="card row sp" style="padding:6px 10px"><button class="back" data-act="day-prev" aria-label="前の日" '+(U.dayK>=27?'disabled':'')+'>‹</button><b>'+(d.getMonth()+1)+'月'+d.getDate()+'日（'+DOW[d.getDay()]+'）</b><button class="back" data-act="day-next" aria-label="次の日" '+(U.dayK<=0?'disabled':'')+'>›</button></div>';
+  if(!usable(n))return nav+'<div class="card"><b>'+(n.deleted?'この夜の記録は削除しました':'この夜は記録がありません')+'</b><p class="muted" style="margin:6px 0 0">'+(n.deleted?'削除した記録は戻せません。':'計測できなかった夜は、スコアを出しません。')+'</p></div>';
+  var df=prevDiff(n);
+  return nav+'<div class="card hi"><div class="lab">睡眠スコア</div><div class="row sp"><span class="big">'+n.score+'<span style="font-size:20px">点</span></span><span class="muted" style="color:var(--ink)">'+(n.status==='short'?'参考値':labelOf(n.score))+'</span></div></div>'+
+   '<div class="card row sp" style="text-align:center"><div class="grow"><div class="lab">就寝</div><b class="num">'+hm(n.bed)+'</b></div><div class="grow"><div class="lab">起床</div><b class="num">'+hm(n.wake)+'</b></div><div class="grow"><div class="lab">睡眠時間</div><b>'+dur(n.asleep)+'</b></div></div>'+
+   '<div class="card"><div class="row sp"><b>睡眠段階の概要</b><span class="lab">1時間ごとに区切る</span></div>'+stageBand(n)+'</div>'+
+   '<div class="card"><div class="lab">AIフィードバック</div><div style="font-weight:700">'+esc(feedback(n))+'</div></div>'+
+   '<button class="btn" data-act="open-detail" data-k="'+n.k+'">くわしく見る</button>'}
+function weekView(){
+  var today=kDate(0),off=(today.getDay()+6)%7,mon=new Date(today);mon.setDate(today.getDate()-off-7*U.weekO);
+  var days=[],i;for(i=0;i<7;i++){var d=new Date(mon);d.setDate(mon.getDate()+i);var k=Math.round((today-d)/86400000);days.push({d:d,k:k,n:k>=0?night(k):null})}
+  var sun=days[6].d,lab=(mon.getMonth()+1)+'/'+mon.getDate()+'〜'+(sun.getMonth()+1)+'/'+sun.getDate();
+  var streak=0;for(var q=0;q<28;q++){if(usable(night(q)))streak++;else break}
+  var bars='<line x1="8" x2="322" y1="100" y2="100" stroke="var(--line)"/>',gy=100-7*8;
+  bars+='<line x1="8" x2="322" y1="'+gy+'" y2="'+gy+'" stroke="var(--sub)" stroke-dasharray="4 3"/><text x="322" y="'+(gy-3)+'" font-size="12" text-anchor="end" fill="var(--sub)">目標 7時間</text>';
+  var pts='',line='',prev=null,miss='';
+  days.forEach(function(o,j){
+    var cx=22+j*44,u=o.n&&usable(o.n);
+    bars+='<text x="'+cx+'" y="116" font-size="12" text-anchor="middle" fill="var(--ink)">'+DOW[o.d.getDay()]+'</text>';
+    if(o.k<0)return;
+    if(u){var h=Math.min(10,o.n.asleep/60)*8;bars+='<g data-act="goto-day" data-k="'+o.k+'" style="cursor:pointer" role="button" aria-label="'+DOW[o.d.getDay()]+'曜日の記録を開く"><rect x="'+(cx-22)+'" y="12" width="44" height="88" fill="transparent"/><rect x="'+(cx-13)+'" y="'+(100-h)+'" width="26" height="'+h+'" rx="3" fill="var(--light)"/></g>';
+      var y=90-Math.max(0,Math.min(60,o.n.score-40))/60*70;
+      pts+='<g data-act="goto-day" data-k="'+o.k+'" style="cursor:pointer" role="button" aria-label="'+DOW[o.d.getDay()]+'曜日のスコア '+o.n.score+'点"><circle cx="'+cx+'" cy="'+y+'" r="11" fill="transparent"/><circle cx="'+cx+'" cy="'+y+'" r="4.5" fill="var(--series)"/></g>';
+      if(prev)line+='<line x1="'+prev[0]+'" y1="'+prev[1]+'" x2="'+cx+'" y2="'+y+'" stroke="var(--series)" stroke-width="2.4"/>';prev=[cx,y]}
+    else{prev=null;bars+='<rect x="'+(cx-15)+'" y="40" width="30" height="60" rx="4" fill="none" stroke="var(--sub)" stroke-dasharray="3 3"/><text x="'+cx+'" y="72" font-size="12" text-anchor="middle" fill="var(--sub)">記録なし</text>';
+      miss+='<rect x="'+(cx-15)+'" y="30" width="30" height="60" rx="4" fill="none" stroke="var(--sub)" stroke-dasharray="3 3"/>'}});
+  var ok=days.filter(function(o){return o.n&&usable(o.n)&&o.n.status==='ok'});
+  var avg=ok.length>=3?'<b>'+dur(ok.reduce(function(a,o){return a+o.n.asleep},0)/ok.length)+'</b>　スコア <b>'+Math.round(ok.reduce(function(a,o){return a+o.n.score},0)/ok.length)+'点</b><div class="lab">分析できた'+ok.length+'夜の平均</div>':'<span class="muted">分析できた夜が3夜未満なので、平均は出しません</span>';
+  var one='';if(ok.length>=3){var a=ok.reduce(function(s,o){return s+o.n.score},0)/ok.length;one=a>=75?'今週は安定して眠れています。この調子で続けましょう。':a>=60?'今週はふつうの眠りでした。就寝の時刻をそろえると、さらに良くなりそうです。':'今週は眠りが浅めでした。今夜は早めに寝床に入ってみましょう。'}else one='記録がそろうと、週のひとことが出ます。';
+  return '<div class="card row sp" style="padding:6px 10px"><button class="back" data-act="week-prev" aria-label="前の週" '+(U.weekO>=3?'disabled':'')+'>‹</button><b class="num">'+lab+'</b><button class="back" data-act="week-next" aria-label="次の週" '+(U.weekO<=0?'disabled':'')+'>›</button></div>'+
+   '<div class="card">継続記録　<b>'+streak+'日連続</b></div>'+
+   '<div class="card"><div class="row sp"><b>睡眠時間の推移</b><span class="lab">棒を押すと日の表示へ</span></div><svg viewBox="0 0 330 122" width="100%" role="img" aria-label="睡眠時間の推移（縦軸は0〜10時間）">'+bars+'</svg></div>'+
+   '<div class="card"><div class="row sp"><b>睡眠スコアの推移</b><span class="lab">点を押すと日の表示へ</span></div><svg viewBox="0 0 330 108" width="100%" role="img" aria-label="睡眠スコアの推移"><line x1="8" x2="322" y1="96" y2="96" stroke="var(--line)"/>'+miss+line+pts+'</svg></div>'+
+   '<div class="card"><div class="lab">週の平均</div>'+avg+'</div>'+
+   '<div class="card"><div class="lab">週のひとこと</div><b>'+one+'</b></div>'};
+V.detail=function(){
+  var n=night(U.detailK),c=certain(n);
+  var head='<div class="nav"><button class="back" data-act="back">‹ 睡眠記録</button><span class="t">日別の詳細</span></div><div class="row sp"><b style="font-size:13.5px">'+esc(usable(n)?dayTitle(n):'')+'</b></div>';
+  if(!usable(n))return head+'<div class="card"><b>この夜は記録がありません</b></div>';
+  var items=ITEMS.map(function(it,j){var v=n.sc[j];return '<div class="score-row"><span>'+it[0]+'</span><div class="bar'+(j===n.low?' w':'')+'"><i style="width:'+v/it[1]*100+'%"></i></div><span class="num" style="text-align:right">'+v+'／'+it[1]+'</span></div>'}).join('');
+  var df=prevDiff(n),tip=TIPS[n.low];
+  var m=function(l,v,est){return '<div><span class="lab">'+l+(est?'<span class="pill est">推定</span>':'')+'</span><b>'+v+'</b></div>'};
+  var cov=n.inBed-n.gapMin, mood=S.moods[n.key];
+  var gapTxt=n.gapMin?'<div>取得できなかった区間　<b class="num">'+n.bins.filter(function(b){return b.st===-1}).length*10+'分</b><div class="muted">理由：'+(n.status==='short'?'スマホが動いて、マイクがふさがれました':'スマホの置き方が変わりました')+'</div></div>':'<div class="muted">取得できなかった区間はありません</div>';
+  return head+
+   '<div><span class="pill '+c[1]+'">分析の確かさ：'+c[0]+'</span></div>'+
+   '<div class="card hi"><div class="row sp"><span class="lab">睡眠スコア</span><span class="pill">'+(n.status==='short'?'参考値':labelOf(n.score))+'</span></div>'+
+    '<div class="row"><div class="ring-wrap">'+ringSvg(n.score)+'</div><div class="grow"><div>睡眠時間　<b>'+dur(n.asleep)+'</b></div><div>前日比　<b>'+(df===null?'—':(df>=0?'+':'')+df+'点')+'</b></div></div></div>'+
+    '<div style="font-weight:700;margin:6px 0 4px">内訳（項目ごとの点数）</div><div style="display:grid;gap:6px">'+items+'</div>'+
+    '<div style="color:var(--warn);font-weight:700;margin-top:8px;font-size:12.5px">最も低い「'+ITEMS[n.low][0]+'」：ここを整えると良さそう</div></div>'+
+   '<div class="card"><div class="row sp"><b>睡眠段階の推移</b><span class="lab">推定できる範囲のみ</span></div>'+stageChart(n)+
+    '<div class="legend"><span><i style="background:var(--warn);border-radius:50%"></i>寝返り</span><span><i style="background:var(--bad);border-radius:50%"></i>いびき</span><span><i style="background:var(--accent);border-radius:50%"></i>サウンド</span><span><i style="background:var(--violet);border-radius:50%"></i>カーテン</span><span><i style="background:var(--ok);border-radius:50%"></i>アラーム</span></div></div>'+
+   '<div class="card"><b>指標の表</b><div class="kv" style="margin-top:6px">'+m('寝床にいた時間',dur(n.inBed))+m('睡眠時間',dur(n.asleep))+m('寝つき',n.lat+'分')+m('中途覚醒',n.midWake+'回・合計'+n.midWakeMin+'分')+m('効率',n.eff+'%')+m('深い眠り',dur(n.deep),1)+m('浅い眠り',dur(n.light),1)+m('寝返り',n.turns+'回',1)+m('いびき','記録なし')+m('呼吸数','平均 '+n.resp+'回/分',1)+'</div><div class="muted" style="margin-top:6px">取れない項目は理由を示します。いびき：マイクの音が小さく、判定できませんでした。</div></div>'+
+   '<div class="card"><b>取得状況</b><div style="margin:6px 0">計測できた時間　<span class="num">'+dur(cov)+'／'+dur(n.inBed)+'</span></div><div class="bar"><i style="width:'+Math.round(cov/n.inBed*100)+'%"></i></div><div style="margin-top:8px;display:grid;gap:4px">'+gapTxt+'<div class="muted">置き方の確認　○　／　使ったセンサー　スマホ（マイク・加速度）</div></div></div>'+
+   '<div class="card"><b>その日のアドバイス</b><div style="display:grid;gap:8px;margin-top:6px"><div><span class="lab">根拠</span><div>'+esc(tip.basis)+'</div></div><div><span class="lab">提案（睡眠習慣）</span><div>'+esc(tip.habit)+'</div></div><div><span class="lab">提案（カーテン設定）</span><div>'+esc(tip.cur)+'</div></div></div></div>'+
+   ((!S.moodShow&&!mood)?'':mood?'<div class="card">目覚めの気分　<b>'+esc(mood)+'</b></div>':U.moodOpen?'<div class="card"><b>目覚めの気分は？</b><div class="row" style="margin-top:8px"><button class="btn sm" data-act="mood" data-v="すっきり">すっきり</button><button class="btn sm" data-act="mood" data-v="ふつう">ふつう</button><button class="btn sm" data-act="mood" data-v="だるい">だるい</button></div></div>':'<button class="btn" data-act="mood-open">目覚めの気分を記録（未入力のとき）</button>')+
+   (U.delAsk?'<div class="card" style="border-color:var(--bad)"><b>この夜の記録を削除しますか？</b><p class="muted" style="margin:4px 0 8px">削除すると、元に戻せません。</p><div class="row"><button class="btn danger fill sm" data-act="del-yes">削除する</button><button class="btn sm soft" data-act="del-no">やめる</button></div></div>':'<button class="btn soft" data-act="del-ask">この夜の記録を削除（確認つき）</button>')};
+V.mode=function(){
+  var seg='<div><div class="eyebrow">おやすみ前の時間</div><h1 class="title">睡眠モード</h1></div><div class="seg" role="group" aria-label="音楽とアラームの切り替え"><button data-act="mode-seg" data-v="music" aria-pressed="'+(U.mode==='music')+'">♪ 音楽</button><button data-act="mode-seg" data-v="alarm" aria-pressed="'+(U.mode==='alarm')+'">アラーム</button></div>';
+  return seg+ntcHtml()+(U.mode==='music'?music():alarm())};
+function music(){
+  var t=trackOf(S.track),opts=['15','30','60','dawn'],ol={'15':'15分','30':'30分','60':'60分','dawn':'朝まで'};
+  var list=TRACKS.filter(function(x){return !x.more||U.more}).map(function(x){
+    return '<div class="snd" aria-pressed="'+(S.track===x.id)+'"><button class="row grow" style="background:none;border:0;padding:0;text-align:left" data-act="pick" data-v="'+x.id+'"><span class="ico">'+x.ico+'</span><span class="grow"><b>'+x.name+'</b><br><span class="lab">'+x.cat+'・'+x.len+'分</span></span></button><button class="play" data-act="'+(S.track===x.id&&U.playing?'pause':'play-id')+'" data-v="'+x.id+'" aria-label="'+x.name+'を'+(S.track===x.id&&U.playing?'止める':'流す')+'">'+(S.track===x.id&&U.playing?'❚❚':'▶')+'</button></div>'}).join('');
+  return '<div class="card"><div class="row"><span class="ico" style="width:56px;height:56px;font-size:24px">'+t.ico+'</span><div class="grow"><div class="lab">'+(U.playing?'再生中':'停止中')+'</div><b style="font-size:19px">'+t.name+'</b><div class="lab">'+t.cat+'・'+t.len+'分</div></div></div>'+
+    '<div class="row sp" style="margin-top:8px;justify-content:center;gap:18px"><button class="play" data-act="prev" aria-label="前の音源">⏮</button><button class="play big" data-act="toggle" aria-label="'+(U.playing?'止める':'流す')+'">'+(U.playing?'❚❚':'▶')+'</button><button class="play" data-act="next" aria-label="次の音源">⏭</button></div>'+
+    '<div class="bar" style="margin-top:10px"><i id="prog" style="width:0"></i></div><div class="row sp lab num"><span id="el">0:00</span><span id="rem">0:00</span></div></div>'+
+    '<div class="card"><div class="row sp"><b>スリープモード</b><span class="lab num" id="tleft"></span></div><div class="muted" style="margin:2px 0 8px">選んだ時間が経つと自動で止めます</div><div class="chips">'+opts.map(function(o){return '<button class="chip" data-act="timer" data-v="'+o+'" aria-pressed="'+(S.timerOpt===o)+'">'+ol[o]+'</button>'}).join('')+'</div></div>'+
+    '<div class="card"><div class="row sp"><b>音の音量</b><b class="num" id="vlab">'+S.volume+'%</b></div><div class="muted">心地よく聞こえる音量に調整</div><input type="range" id="vol" min="0" max="100" value="'+S.volume+'" aria-label="音の音量"><button class="btn soft" style="margin-top:6px" data-act="try-vol">▶ この音量を試す</button></div>'+
+    '<div><div class="eyebrow">おすすめ</div><h2 style="margin:0 0 6px;font-size:18px">今夜のサウンド</h2><div style="display:grid;gap:8px">'+list+'<button class="btn soft" data-act="more">'+(U.more?'たたむ ∧':'もっと表示する ∨')+'</button></div></div>'}
+function alarm(){
+  var nx=nextText(),sd=U.selDow;
+  var list=S.alarms.filter(function(a){return a.days.indexOf(sd)>=0}).sort(function(a,b){return tmin(a.time)-tmin(b.time)});
+  var rows=list.map(function(a){var ed=U.editId===a.id;
+    return '<div class="card alarm'+(a.on?'':' off')+'"><div class="row sp">'+(ed?'<input type="time" class="tin" data-chg="atime" data-id="'+a.id+'" value="'+a.time+'" aria-label="アラームの時刻">':'<button class="time" data-act="a-edit" data-id="'+a.id+'" aria-label="時刻を変える '+a.time+'">'+a.time+'</button>')+
+      '<div class="row">'+sw(a.on,'a-toggle','data-id="'+a.id+'"','アラームのオンとオフ')+'<button class="trash" data-act="a-del" data-id="'+a.id+'" aria-label="この曜日から外す">🗑</button></div></div>'+
+      '<div class="row sp"><span class="muted">'+daysText(a)+'</span>'+(ed?'<button class="btn sm blue" data-act="a-edit" data-id="0">できた</button>':'')+'</div>'+
+      (ed?'<div class="chips" style="margin-top:6px">'+MON.map(function(d){return '<button class="chip" data-act="a-day" data-id="'+a.id+'" data-d="'+d+'" aria-pressed="'+(a.days.indexOf(d)>=0)+'">'+DOW[d]+'</button>'}).join('')+'</div>':'')+'</div>'}).join('');
+  var sndList=U.sndOpen?'<div style="display:grid;gap:6px;margin-top:8px">'+ASND.map(function(s){return '<div class="snd" aria-pressed="'+(S.sound===s.id)+'"><button class="grow" style="background:none;border:0;text-align:left;padding:0" data-act="snd-pick" data-v="'+s.id+'"><b>'+s.name+'</b></button><button class="play" data-act="snd-prev" data-v="'+s.id+'" aria-label="'+s.name+'を試聴">▶</button></div>'}).join('')+'</div>':'';
+  return '<div class="navy"><div style="font-size:12px;opacity:.8">次のアラーム</div><div class="big" id="nextT">'+nx.t+'</div><div style="font-size:12px;opacity:.8" id="nextS">'+nx.s+'</div></div>'+
+   '<div class="card"><div class="row sp"><div class="row"><span class="ico">⏱</span><b>スヌーズ</b></div><select data-chg="snz" aria-label="スヌーズの長さ">'+[5,10,15].map(function(m){return '<option value="'+m+'"'+(S.snoozeMin===m?' selected':'')+'>'+m+'分</option>'}).join('')+'</select></div><div class="lab" style="margin:4px 0 8px">最大3回。すべてのアラームで共通</div><div class="row"><button class="btn'+(S.snoozeOn?' primary':'')+'" data-act="snz-all" data-v="1" aria-pressed="'+S.snoozeOn+'">すべてON</button><button class="btn'+(S.snoozeOn?'':' primary')+'" data-act="snz-all" data-v="0" aria-pressed="'+(!S.snoozeOn)+'">すべてOFF</button></div></div>'+
+   '<div class="card row sp"><div><b>バイブレーション</b><div class="lab">すべてのアラームで共通</div></div>'+sw(S.vib,'vib','','バイブレーションのオンとオフ')+'</div>'+
+   '<div class="card"><div class="row sp"><span class="lab">曜日を選ぶ</span><span class="lab">点：アラームあり</span></div><div class="dow" style="margin:6px 0 10px">'+MON.map(function(d){var has=S.alarms.some(function(a){return a.days.indexOf(d)>=0});return '<button data-act="dow" data-v="'+d+'" aria-pressed="'+(sd===d)+'" aria-label="'+DOW[d]+'曜日">'+DOW[d]+(has?'<u></u>':'')+'</button>'}).join('')+'</div></div>'+
+   '<div class="row sp"><b style="font-size:16px">'+DOW[sd]+'曜日のアラーム</b><span class="lab">'+list.length+'件</span></div>'+
+   (rows||'<div class="card muted">この曜日のアラームはありません</div>')+
+   '<button class="add" data-act="a-add">＋ '+DOW[sd]+'曜日にアラームを追加</button>'+
+   '<div class="card"><button class="row sp" style="background:none;border:0;padding:0;width:100%;text-align:left" data-act="snd-open"><span><span class="lab">アラーム音（すべてのアラーム共通）</span><br><b>'+ASND.filter(function(s){return s.id===S.sound})[0].name+'</b></span><span>'+(U.sndOpen?'∧':'∨')+'</span></button>'+sndList+'</div>'}
+V.set=function(){
+  return '<h1 class="title">設定</h1>'+
+   '<button class="menu" data-act="go" data-v="bed"><span><b>寝室</b><br><span class="lab">カーテン '+(S.conn.ok?'接続済み':'未接続')+'・自動モード '+(S.auto.on?'オン':'オフ')+'</span></span><span>›</span></button>'+
+   '<div class="card row sp"><div><b>目標の就寝時刻</b><div class="lab">ホームに表示します</div></div><input type="time" data-chg="goal" value="'+S.goal+'" aria-label="目標の就寝時刻"></div>'+
+   '<div class="card"><b>表示</b><div class="lab" style="margin:8px 0 4px">文字の大きさ（アプリ内の設定）</div><div class="seg seg3" role="group" aria-label="文字の大きさ">'+[['1','標準'],['1.2','大'],['1.4','特大']].map(function(b){return '<button data-act="set-ts" data-v="'+b[0]+'" aria-pressed="'+(S.ts===b[0])+'">'+b[1]+'</button>'}).join('')+'</div>'+
+    '<div class="lab" style="margin:10px 0 4px">配色</div><div class="seg" role="group" aria-label="配色"><button data-act="set-theme" data-v="dark" aria-pressed="'+(S.theme!=='bulb')+'">標準のダーク</button><button data-act="set-theme" data-v="bulb" aria-pressed="'+(S.theme==='bulb')+'">豆電球モード</button></div>'+
+    '<div class="row sp" style="margin-top:10px"><div><b>動きを減らす</b><div class="lab">スコアのリングを伸ばさず、完成した形で出します</div></div>'+sw(S.reduce,'set-reduce','','動きを減らす')+'</div>'+
+    '<div class="row sp" style="margin-top:10px"><div><b>朝の気分をたずねる</b><div class="lab">日別の詳細に、任意の3択を出します</div></div>'+sw(S.moodShow,'set-mood','','朝の気分をたずねる')+'</div></div>'+
+   '<div class="card"><b>この試作について</b><p class="muted" style="margin:4px 0 0">UX-7（状態表示）とUX-8（配色・文字サイズ・豆電球モード・長押し）を反映した版です。睡眠データは見本です。カーテンはつながっているつもりで動きます。音とアラームは、このブラウザの中で実際に鳴ります。設定した内容は、このブラウザに保存されます。</p></div>'};
+V.bed=function(){
+  var cw=12+(100-S.pos)/100*38, sc=S.sched;
+  var tag=S.conn.ok?'<button class="pill ok" data-act="go" data-v="connect" style="background:var(--ok-soft)">● 接続済み</button>':'<button class="pill bad" data-act="go" data-v="connect">● 未接続</button>';
+  return '<div class="nav"><button class="back" data-act="back">‹ 設定</button><span class="t">寝室</span></div>'+
+   '<div class="card row sp" style="padding:8px 12px">'+tag+'<button class="back" data-act="go" data-v="connect">つなぎ直す ›</button></div>'+
+   '<div class="card row"><div class="curtain" aria-hidden="true"><i style="width:'+cw+'%"></i><i style="width:'+cw+'%"></i></div><div><b style="font-size:17px">'+S.pos+'% 開いています</b><div class="lab">0%：全部閉／100%：全開</div></div></div>'+
+   '<div class="card"><b>操作</b><div class="row" style="margin:8px 0"><button class="btn" data-act="c-open" '+(S.conn.ok?'':'disabled')+'>開ける</button><button class="btn" data-act="c-close" '+(S.conn.ok?'':'disabled')+'>閉める</button></div><input type="range" id="cpos" min="0" max="100" value="'+S.pos+'" aria-label="カーテンの位置" '+(S.conn.ok?'':'disabled')+'><div class="row sp lab"><span>0%</span><span id="cplab">離したときに命令を送ります</span><span>100%</span></div></div>'+
+   '<div><div class="lab" style="margin-bottom:4px">直近の結果</div>'+resHtml()+'</div>'+
+   '<div class="card"><b>予約</b>'+
+    '<div class="row sp" style="margin-top:8px"><span>開ける時刻</span><input type="time" data-chg="openT" value="'+sc.openT+'" aria-label="開ける時刻">'+sw(sc.openOn,'sched','data-v="openOn"','開ける予約')+'</div>'+
+    '<div class="row sp" style="margin-top:8px"><span>閉める時刻</span><input type="time" data-chg="closeT" value="'+sc.closeT+'" aria-label="閉める時刻">'+sw(sc.closeOn,'sched','data-v="closeOn"','閉める予約')+'</div>'+
+    '<div class="chips" style="margin-top:8px"><button class="chip" data-act="scope" data-v="daily" aria-pressed="'+(sc.scope==='daily')+'">毎日</button><button class="chip" data-act="scope" data-v="weekday" aria-pressed="'+(sc.scope==='weekday')+'">平日のみ</button></div></div>'+
+   '<div class="card"><div class="row sp"><b>自動モード</b><span class="pill '+(S.auto.on?'ok':'off')+'">'+(S.auto.on?'オン':'オフ')+'</span></div><div class="row sp" style="margin-top:4px"><span class="muted">決めた時刻に、カーテンとアラームを自動で動かします</span>'+(S.auto.on?'<button class="btn sm danger" data-act="auto-off">オフにする</button>':'<button class="btn sm" data-act="go" data-v="auto">有効にする</button>')+'</div></div>'+
+   '<div class="card"><div class="row sp"><b>動作の記録</b><span class="lab">直近5件</span></div><div style="display:grid;gap:4px;margin-top:6px;font-size:13px">'+S.log.map(function(l){return '<div class="row"><span class="lab num" style="width:72px;flex:none">'+esc(l.at)+'</span><span>'+esc(l.text)+'</span></div>'}).join('')+'</div></div>'};
+V.connect=function(){
+  var c=U.c2;
+  var found=c.stage==='found'?'<div class="card"><b>見つかったカーテン</b><div style="display:grid;gap:8px;margin:8px 0">'+c.found.map(function(f,i){return '<label class="row" style="cursor:pointer"><input type="radio" name="dv" data-chg="dv" value="'+i+'" '+(c.sel===i?'checked':'')+'><span>'+esc(f)+'</span></label>'}).join('')+'</div><div class="lab">カーテン（Curtain・Curtain 3）だけを表示</div><button class="btn primary" style="margin-top:8px" data-act="dev-save">このカーテンに決める</button></div>'+
+    '<button class="btn" data-act="test-move">試しに少し動かす（任意）</button>':'';
+  var saved=S.conn.ok?'<div class="card"><div>保存したトークン　<span class="num">…'+esc(S.conn.tail)+'</span></div><div class="lab" style="margin-bottom:6px">'+esc(S.conn.device)+'</div>'+
+    (c.confirm?'<p class="muted" style="margin:0 0 8px">接続を解除すると、カーテンは動かせなくなり、自動モードもオフになります。</p><div class="row"><button class="btn danger fill sm" data-act="unlink-yes">解除する</button><button class="btn sm soft" data-act="unlink-no">やめる</button></div>':'<button class="btn danger sm" data-act="unlink-ask">接続を解除</button>')+'</div>':'';
+  return '<div class="nav"><button class="back" data-act="back">‹ 寝室</button><span class="t">カーテンをつなぐ</span></div>'+
+   '<div class="card"><div>SwitchBotアプリで、トークンとシークレットを取得します</div><a class="pill" style="display:inline-block;margin-top:6px;text-decoration:none" href="https://support.switch-bot.com/hc/ja" target="_blank" rel="noopener">取得のしかた ›</a></div>'+
+   '<div class="card"><b>トークン</b><div class="row" style="margin-top:6px"><input type="text" id="tk" data-chg="tk" value="'+esc(c.token)+'" placeholder="貼り付けか、手入力" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="btn sm" data-act="paste" data-v="tk">貼り付け</button></div></div>'+
+   '<div class="card"><b>シークレット</b><div class="row" style="margin-top:6px"><input type="text" id="sk" data-chg="sk" value="'+esc(c.secret)+'" placeholder="貼り付けか、手入力" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="btn sm" data-act="paste" data-v="sk">貼り付け</button></div></div>'+
+   '<div class="muted">手入力は、英数字のキーボードだけ。この試作では、英数字6文字以上ならつながります。</div>'+
+   (c.err?'<div class="err" role="alert">'+esc(c.err)+'</div>':'')+
+   '<button class="btn primary" data-act="connect-go">つなぐ</button>'+found+saved};
+V.auto=function(){
+  function pick(days){var a=S.alarms.filter(function(x){return x.on&&days.some(function(d){return x.days.indexOf(d)>=0})}).sort(function(a,b){return tmin(a.time)-tmin(b.time)})[0];return a?a.time:'○:○○'}
+  var wd=pick([1,2,3,4,5]),we=pick([0,6]),conn=S.conn.ok,perm=S.auto.perm,ready=conn&&perm;
+  var steps=[['毎朝のアラームをセットします','（平日 <b>'+wd+'</b>、休日 <b>'+we+'</b>）'],['アラームの10分前に、','静かにカーテンを開けます'],['「おやすみ」で計測を始めると、','カーテンを閉めます'],['アラームの前に「起きた」を押すと、','その時点でカーテンを開けます']];
+  return '<div class="nav"><button class="back" data-act="back">‹ 寝室</button><span class="t">自動モードを有効にする</span></div>'+
+   '<div class="card"><b>自動モードをオンにすると、次のことを自動で行います</b></div>'+
+   '<div class="card" style="display:grid;gap:10px">'+steps.map(function(s,i){return '<div class="row" style="align-items:flex-start"><span class="pill" style="border-radius:50%;width:26px;height:26px;padding:0;display:grid;place-items:center;flex:none">'+(i+1)+'</span><div>'+s[0]+'<br>'+s[1]+'</div></div>'}).join('')+'</div>'+
+   '<div class="card muted">アドバイスの内容を、自動で設定に反映することはありません。いつでも手動で操作でき、この画面や通知から止められます。</div>'+
+   '<div class="card"><b>有効にする前に必要なもの</b><div style="display:grid;gap:8px;margin-top:8px">'+
+    '<div class="row sp"><span>'+(conn?'<span style="color:var(--ok)">✓</span> カーテンに接続済み':'！ カーテンに未接続')+'</span>'+(conn?'':'<button class="btn sm blue" data-act="go" data-v="connect">設定へ ›</button>')+'</div>'+
+    '<div class="row sp"><span>'+(perm?'<span style="color:var(--ok)">✓</span> 正確なアラームの許可：済み':'！ 正確なアラームの許可：未設定')+'</span>'+(perm?'':'<button class="btn sm blue" data-act="perm-open">設定へ ›</button>')+'</div>'+
+    (U.permOpen&&!perm?'<div class="card" style="background:var(--accent-soft)"><div style="margin-bottom:6px">アラームを決まった時刻に鳴らすため、正確なアラームを許可します。</div><div class="row"><button class="btn sm primary" data-act="perm-ok">許可する</button><button class="btn sm soft" data-act="perm-no">あとで</button></div></div>':'')+'</div></div>'+
+   '<button class="btn primary" data-act="auto-on" '+(ready?'':'aria-disabled="true" style="opacity:.55"')+'>有効にする</button>'};
+
+/* ---------- 重ね表示 ---------- */
+function layers(){
+  var h='';
+  if(U.meas){h+='<div class="overlay"><div>計測中</div><div class="big" id="measEl">0:00</div><div>おやすみなさい。スマホは枕元に置いたままにしてください。</div><div>前回の設定で始めました：'+esc(trackOf(S.track).name)+'・音量'+S.volume+'%・次のアラーム <b class="num">'+nextText().t+'</b></div><button class="hold" data-hold="1" aria-label="起きた（長押し）"><svg viewBox="0 0 72 72" aria-hidden="true"><circle cx="36" cy="36" r="32" fill="none" stroke="var(--line)" stroke-width="5"/><circle id="hring" cx="36" cy="36" r="32" fill="none" stroke="var(--accent)" stroke-width="5" stroke-linecap="round" stroke-dasharray="0 201" transform="rotate(-90 36 36)"/></svg><span>起きた</span></button><div class="stline" style="color:var(--nink)">長押しで「起きた」（輪が一周すると止まります）</div><button class="btn" data-act="meas-stop">計測をやめる</button></div>'}
+  if(U.ring){var left=3-U.snoozeCount;h+='<div class="overlay" style="z-index:40"><div>アラーム</div><div class="big">'+(U.ring.label==='スヌーズ'||U.ring.label==='テスト'?stamp():U.ring.label)+'</div><div style="opacity:.85">おはようございます</div><button class="btn" data-act="ring-stop" style="min-height:64px;font-size:20px">止める</button>'+(S.snoozeOn&&left>0?'<button class="btn" data-act="ring-snz">スヌーズ（'+S.snoozeMin+'分）　残り'+left+'回</button>':'<div style="opacity:.7">スヌーズは使えません</div>')+'</div>'}
+  if(U.help){h+='<div class="sheet" data-act="help-close"><div data-stop="1"><h2 style="margin:0">使い方</h2><p style="margin:0"><b>ホーム</b>　昨夜の結果と、今夜の準備を見ます。カーテンも動かせます。</p><p style="margin:0"><b>睡眠記録</b>　日と週で、眠りの結果を確かめます。</p><p style="margin:0"><b>睡眠モード</b>　寝る前の音と、アラームを決めます。</p><p style="margin:0"><b>設定</b>　寝室のカーテンと、自動モード、文字の大きさ、配色を決めます。</p><button class="btn" data-act="help-close">閉じる</button></div></div>'}
+  $('#layer').innerHTML=h}
+var toastT=null;
+function toast(m){var b=$('#toastbox');b.innerHTML='<div class="toast" role="status">'+esc(m)+'</div>';clearTimeout(toastT);toastT=setTimeout(function(){b.innerHTML=''},2800)}
+
+/* ---------- 描画 ---------- */
+var TABOF={home:'home',rec:'rec',detail:'rec',mode:'mode',set:'set',bed:'set',connect:'set',auto:'set'};
+function R(keep){
+  var sc=$('#screen'),top=sc.scrollTop;
+  var f=document.activeElement,fid=f&&f.id;
+  sc.innerHTML=V[U.r]();
+  sc.scrollTop=keep?top:0;
+  if(fid){var ne=document.getElementById(fid);if(ne&&ne.tagName==='INPUT'&&ne.type==='text'){ne.focus()}}
+  Array.prototype.forEach.call(document.querySelectorAll('.tab'),function(t){if(t.getAttribute('data-v')===TABOF[U.r])t.setAttribute('aria-current','page');else t.removeAttribute('aria-current')});
+  layers();live();U.anim=false;
+}
+function go(r){U.r=r;U.anim=true;if(r==='connect'){U.c2.stage='input';U.c2.err='';U.c2.confirm=false}U.permOpen=false;R(false)}
+
+/* ---------- 操作 ---------- */
+function backOf(){return {detail:'rec',bed:'set',connect:'bed',auto:'bed'}[U.r]||'home'}
+var A={
+ tab:function(v){U.moodOpen=false;U.delAsk=false;go(v)},
+ go:function(v){go(v)},
+ back:function(){go(backOf())},
+ help:function(){U.help=true;layers()},
+ 'help-close':function(){U.help=false;layers()},
+ 'open-detail':function(v,e){U.detailK=+e.dataset.k;U.moodOpen=false;U.delAsk=false;go('detail')},
+ 'rec-mode':function(v){U.recMode=v;R(true)},
+ 'day-prev':function(){U.dayK=Math.min(27,U.dayK+1);R(true)},
+ 'day-next':function(){U.dayK=Math.max(0,U.dayK-1);R(true)},
+ 'week-prev':function(){U.weekO=Math.min(3,U.weekO+1);R(true)},
+ 'week-next':function(){U.weekO=Math.max(0,U.weekO-1);R(true)},
+ 'goto-day':function(v,e){U.dayK=+e.dataset.k;U.recMode='day';R(false)},
+ 'mood-open':function(){U.moodOpen=true;R(true)},
+ mood:function(v){S.moods[night(U.detailK).key]=v;U.moodOpen=false;save();R(true);toast('気分を記録しました')},
+ 'del-ask':function(){U.delAsk=true;R(true)},
+ 'del-no':function(){U.delAsk=false;R(true)},
+ 'del-yes':function(){var n=night(U.detailK);S.deleted.push(n.key);save();U.delAsk=false;toast('この夜の記録を削除しました');go('rec')},
+ 'c-open':function(){if(!S.conn.ok){U.op={state:'fail',target:100,text:'開けられませんでした',why:'カーテンがつながっていません'};R(true);return}sendCurtain(100,'manual')},
+ 'c-close':function(){if(!S.conn.ok){U.op={state:'fail',target:0,text:'閉められませんでした',why:'カーテンがつながっていません'};R(true);return}sendCurtain(0,'manual')},
+ 'c-retry':function(){sendCurtain(U.op.target,'manual')},
+ 'c-check':function(){checkCurtain()},
+ 'mode-seg':function(v){U.mode=v;R(false)},
+ toggle:function(){if(U.playing){U.playing=false;U.timerEnd=null;stopSound()}else{U.playing=true;startSound(S.track);U.timerEnd=timerEndFor(S.timerOpt)}R(true)},
+ 'play-id':function(v){if(S.track!==v){S.track=v;U.elapsed=0;save()}U.playing=true;startSound(v);U.timerEnd=timerEndFor(S.timerOpt);R(true)},
+ pause:function(){U.playing=false;U.timerEnd=null;stopSound();R(true)},
+ prev:function(){var i=TRACKS.indexOf(trackOf(S.track));setTrack(TRACKS[(i+TRACKS.length-1)%TRACKS.length].id)},
+ next:function(){var i=TRACKS.indexOf(trackOf(S.track));setTrack(TRACKS[(i+1)%TRACKS.length].id)},
+ pick:function(v){setTrack(v)},
+ more:function(){U.more=!U.more;R(true)},
+ timer:function(v){S.timerOpt=v;if(U.playing)U.timerEnd=timerEndFor(v);save();R(true)},
+ 'try-vol':function(){trySample()},
+ dow:function(v){U.selDow=+v;U.editId=null;R(true)},
+ 'snz-all':function(v){S.snoozeOn=v==='1';save();R(true);toast('スヌーズを、すべてのアラームで'+(S.snoozeOn?'オン':'オフ')+'にしました')},
+ vib:function(){S.vib=!S.vib;save();R(true);if(S.vib&&navigator.vibrate){try{navigator.vibrate(200)}catch(e){}}},
+ 'a-toggle':function(v,e){var a=S.alarms.filter(function(x){return x.id===+e.dataset.id})[0];a.on=!a.on;save();R(true)},
+ 'a-edit':function(v,e){var id=+e.dataset.id;U.editId=id||null;R(true)},
+ 'a-day':function(v,e){var a=S.alarms.filter(function(x){return x.id===+e.dataset.id})[0],d=+e.dataset.d,i=a.days.indexOf(d);
+   if(i>=0){if(a.days.length===1){toast('曜日は1つ以上、残してください');return}a.days.splice(i,1)}else a.days.push(d);save();R(true)},
+ 'a-del':function(v,e){var id=+e.dataset.id,a=S.alarms.filter(function(x){return x.id===id})[0],i=a.days.indexOf(U.selDow);
+   if(a.days.length>1){a.days.splice(i,1);toast(DOW[U.selDow]+'曜日から外しました（ほかの曜日は残ります）')}else{S.alarms=S.alarms.filter(function(x){return x.id!==id});toast('アラームを削除しました')}
+   save();R(true)},
+ 'a-add':function(){var a={id:S.nextId++,time:'07:00',days:[U.selDow],on:true};S.alarms.push(a);U.editId=a.id;save();R(true)},
+ 'snd-open':function(){U.sndOpen=!U.sndOpen;R(true)},
+ 'snd-pick':function(v){S.sound=v;save();R(true)},
+ 'snd-prev':function(v){playAlarm(v)},
+ sched:function(v){S.sched[v]=!S.sched[v];save();R(true)},
+ scope:function(v){S.sched.scope=v;save();R(true)},
+ 'auto-off':function(){S.auto.on=false;save();R(true);toast('自動モードをオフにしました')},
+ 'perm-open':function(){U.permOpen=true;R(true)},
+ 'perm-no':function(){U.permOpen=false;R(true)},
+ 'perm-ok':function(){S.auto.perm=true;U.permOpen=false;save();R(true)},
+ 'auto-on':function(){if(!(S.conn.ok&&S.auto.perm)){toast('必要なものが、まだそろっていません');return}S.auto.on=true;save();go('bed');toast('自動モードをオンにしました')},
+ paste:function(v){var id=v;
+   var done=function(t){var el=document.getElementById(id);el.value=t.trim();if(id==='tk')U.c2.token=el.value;else U.c2.secret=el.value};
+   try{navigator.clipboard.readText().then(done,function(){toast('貼り付けできませんでした。入力欄に直接貼り付けてください');document.getElementById(id).focus()})}
+   catch(e){toast('貼り付けできませんでした。入力欄に直接貼り付けてください');document.getElementById(id).focus()}},
+ 'connect-go':function(){var c=U.c2;c.token=$('#tk').value.trim();c.secret=$('#sk').value.trim();
+   if(!c.token||!c.secret)c.err='トークンとシークレットの両方を入れてください';
+   else if(!/^[A-Za-z0-9]+$/.test(c.token)||!/^[A-Za-z0-9]+$/.test(c.secret))c.err='英数字だけで入れてください';
+   else if(c.token.length<6||c.secret.length<6)c.err='6文字以上で入れてください';
+   else{c.err='';c.stage='found';c.sel=0;c.found=['寝室のカーテン（Curtain 3）','居間のカーテン（Curtain）']}
+   R(true)},
+ 'dev-save':function(){var c=U.c2;S.conn={ok:true,tail:c.token.slice(-4),device:c.found[c.sel]};save();c.stage='input';c.token='';c.secret='';go('bed');toast('カーテンをつなぎました')},
+ 'test-move':function(){var from=S.pos,to=Math.min(100,from+10);if(to===from)to=from-10;S.pos=to;R(true);toast('少し動かしています');setTimeout(function(){S.pos=from;R(true)},1600)},
+ 'unlink-ask':function(){U.c2.confirm=true;R(true)},
+ 'unlink-no':function(){U.c2.confirm=false;R(true)},
+ 'unlink-yes':function(){S.conn={ok:false,tail:'',device:''};S.auto.on=false;U.c2.confirm=false;save();R(true);toast('接続を解除しました')},
+ 'ring-stop':function(){stopRing();wokeUp();R(true)},
+ 'ring-snz':function(){var m=S.snoozeMin;U.snoozeCount++;clearInterval(ringTimer);ringTimer=null;U.ring=null;U.snoozeAt=new Date(Date.now()+m*60000);R(true);toast('スヌーズ：'+m+'分後にもう一度鳴ります')},
+ woke:function(){wokeUp();U.meas=null;R(true);toast(S.auto.on?'おはようございます。カーテンを開けます':'おはようございます')},
+ 'meas-stop':function(){U.meas=null;R(true);toast('計測をやめました（試作では記録は増えません）')},
+ 'dev-meas':function(){U.st='none';var d=$('#devSt');if(d)d.value='none';startMeas()},
+ 'set-ts':function(v){S.ts=v;applyPrefs();save();R(true)},
+ 'set-theme':function(v){S.theme=v;applyPrefs();save();R(true)},
+ 'set-reduce':function(){S.reduce=!S.reduce;applyPrefs();save();R(true)},
+ 'set-mood':function(){S.moodShow=!S.moodShow;save();R(true)},
+ 'ban-toast':function(){toast('（試作）この先の画面は、まだ作っていません')},
+ 'ban-perm':function(){go('auto')},
+ 'ban-fix':function(){go('connect')},
+ 'retry-an':function(){U.st='an';var d=$('#devSt');if(d)d.value='an';R(true);setTimeout(function(){if(U.st==='an'){U.st='none';if(d)d.value='none';R(true)}},2200)},
+ 'dev-alarm':function(){ac();U.testAt=new Date(Date.now()+5000);toast('5秒後にアラームが鳴ります')},
+ 'dev-reset':function(){U.st='none';var d=$('#devSt');if(d)d.value='none';stopSound(0);stopRing();U.playing=false;U.meas=null;U.op=null;U.snoozeAt=null;U.testAt=null;NC={};S=defaults();save();U.r='home';R(false);toast('最初の状態に戻しました')}
+};
+document.addEventListener('click',function(ev){
+  var t=ev.target;
+  if(t.closest&&t.closest('[data-stop]')&&!t.closest('button[data-act]'))return;
+  var e=t.closest?t.closest('[data-act]'):null;if(!e)return;
+  var f=A[e.dataset.act];if(f){f(e.dataset.v,e)}});
+document.addEventListener('change',function(ev){
+  var e=ev.target,c=e.dataset&&e.dataset.chg;
+  if(e.id==='devResult'){U.devResult=e.value;return}
+  if(e.id==='devSt'){U.st=e.value;if(['bl','pm','pn'].indexOf(e.value)>=0){U.r='mode';U.mode='music'}else if(e.value!=='none'){U.r='home'}R(false);return}
+  if(e.id==='cpos'){if(S.conn.ok)sendCurtain(+e.value,'manual');return}
+  if(!c)return;
+  if(c==='snz'){S.snoozeMin=+e.value;save();R(true)}
+  else if(c==='goal'){if(e.value){S.goal=e.value;save()}}
+  else if(c==='atime'){var a=S.alarms.filter(function(x){return x.id===+e.dataset.id})[0];if(e.value){a.time=e.value;save()}}
+  else if(c==='openT'||c==='closeT'){if(e.value){S.sched[c]=e.value;save()}}
+  else if(c==='dv'){U.c2.sel=+e.value}
+  else if(c==='tk'){U.c2.token=e.value}
+  else if(c==='sk'){U.c2.secret=e.value}
+});
+document.addEventListener('input',function(ev){
+  var e=ev.target;
+  if(e.id==='vol'){S.volume=+e.value;$('#vlab').textContent=S.volume+'%';setVol();save()}
+  else if(e.id==='cpos'){$('#cplab').textContent=e.value+'%にします'}
+  else if(e.dataset&&e.dataset.chg==='tk')U.c2.token=e.value;
+  else if(e.dataset&&e.dataset.chg==='sk')U.c2.secret=e.value;
+});
+var HOLD=null;
+function holdStep(){if(!HOLD)return;var p=Math.min(1,(performance.now()-HOLD.t0)/1200),h=document.getElementById('hring');if(h)h.setAttribute('stroke-dasharray',(201*p)+' 201');
+  if(p>=1){HOLD=null;A.woke();return}HOLD.raf=requestAnimationFrame(holdStep)}
+function holdEnd(){if(!HOLD)return;cancelAnimationFrame(HOLD.raf);HOLD=null;var h=document.getElementById('hring');if(h)h.setAttribute('stroke-dasharray','0 201')}
+document.addEventListener('pointerdown',function(ev){var t=ev.target.closest&&ev.target.closest('[data-hold]');if(!t)return;ev.preventDefault();HOLD={t0:performance.now()};HOLD.raf=requestAnimationFrame(holdStep)});
+['pointerup','pointercancel','pointerleave'].forEach(function(n){document.addEventListener(n,holdEnd,true)});
+document.addEventListener('click',function(ev){var t=ev.target.closest&&ev.target.closest('[data-hold]');if(t&&ev.detail===0)A.woke()});
+applyPrefs();R(false);tick();setInterval(tick,1000);
+})();
+</script>
+
+</body></html>
