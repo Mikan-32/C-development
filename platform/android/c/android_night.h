@@ -11,6 +11,12 @@
  */
 void nk_android_night_ui_init(void);
 
+/* SDL初期化・DB準備の成功後、計測スレッド開始前に一度だけ呼ぶ。 */
+nk_result nk_android_night_ui_analysis_init(void);
+
+/* メインループから呼ぶ。終了通知の処理と分析状態の更新を行う。 */
+nk_result nk_android_night_ui_update(void);
+
 nk_result nk_android_night_ui_event(nk_data *data, SDL_Renderer *renderer, const SDL_Event *event);
 
 nk_result nk_android_night_ui_draw(SDL_Renderer *renderer);

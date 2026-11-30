@@ -111,6 +111,9 @@ endif()
 add_subdirectory(src/common)
 # data：データベース（SQLite）と同意・睡眠記録。画面を使わないので Android 版でもビルドする
 add_subdirectory(src/data)
+add_subdirectory(src/analysis)
+add_subdirectory(src/app/analysis)
+add_subdirectory(src/feedback)
 add_subdirectory(src/sensing)
 add_subdirectory(src/session)
 if(NOT ANDROID AND NK_BUILD_PC_UI)
@@ -144,6 +147,8 @@ if(ANDROID)
         platform/android/c/android_accel.c
         platform/android/c/android_recording.c
         platform/android/c/android_saved_report.c
+        platform/android/c/android_analysis.c
+        platform/android/c/android_analysis_flow.c
     )
 
     target_link_libraries(main PRIVATE
@@ -152,6 +157,7 @@ if(ANDROID)
         nk_session
         nk_sensing
         nk_options
+        nk_app_analysis
         android
         log
     )

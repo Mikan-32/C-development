@@ -33,6 +33,15 @@ struct nk_android_recording {
     int finished;
 };
 
+static nk_android_recording_saved_callback saved_callback;
+static void *saved_userdata;
+
+void nk_android_recording_set_saved_callback(nk_android_recording_saved_callback callback,
+                                             void *userdata) {
+    saved_callback = callback;
+    saved_userdata = userdata;
+}
+
 static const char *end_reason_name(nk_session_end_reason reason) {
     switch (reason) {
     case NK_SESSION_END_USER_STOP:
@@ -438,6 +447,9 @@ nk_result nk_android_recording_finish(nk_android_recording *recording, int64_t e
                               end_reason_name(reason));
     next = verify_saved(recording, end_ms);
     recording->finish_result = result != NK_OK ? result : next;
+    if (recording->finish_result == NK_OK && saved_callback != NULL) {
+        saved_callback(recording->id, saved_userdata);
+    }
     return recording->finish_result;
 }
 

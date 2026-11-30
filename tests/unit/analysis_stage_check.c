@@ -1,0 +1,287 @@
+#include "stage.h"
+#include "unity.h"
+
+#include <math.h>
+
+static nk_epoch_record epochs[NK_ANALYSIS_STAGE_CAPACITY];
+static nk_analysis_quality_input input;
+static nk_analysis_stage_config config;
+static nk_analysis_stage_result result;
+
+void setUp(void);
+void tearDown(void);
+
+void setUp(void) {
+    input = (nk_analysis_quality_input){.mic_used = 1, .epochs = epochs};
+    config = nk_analysis_stage_default_config();
+    result = (nk_analysis_stage_result){0};
+}
+
+void tearDown(void) {
+}
+
+static void prepare(size_t count, int movement) {
+    input.epoch_count = count;
+    input.end_ms = (int64_t)count * INT64_C(30000);
+    for (size_t i = 0; i < count; ++i) {
+        epochs[i] = (nk_epoch_record){.idx = (int)i, .acc_cov = 1.0, .move_n = {1, movement}};
+    }
+}
+
+static void estimate(void) {
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_analysis_estimate_stages(&input, &config, &result));
+}
+
+static void assert_range(size_t start, size_t end, uint8_t expected) {
+    for (size_t i = start; i < end; ++i) {
+        TEST_ASSERT_EQUAL_UINT8(expected, result.stages[i]);
+    }
+}
+
+static void test_defaults_and_quiet_sleep(void) {
+    TEST_ASSERT_TRUE(config.wake_threshold == 2.5);
+    TEST_ASSERT_EQUAL_UINT(20, config.onset_epochs);
+    TEST_ASSERT_EQUAL_UINT(10, config.deep_half_window);
+    TEST_ASSERT_EQUAL_UINT(6, config.deep_min_run);
+
+    prepare(60, 0);
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_analysis_estimate_stages(&input, NULL, &result));
+    TEST_ASSERT_EQUAL_UINT(60, result.stage_count);
+    TEST_ASSERT_EQUAL_INT(0, result.onset_idx);
+    TEST_ASSERT_EQUAL_INT(59, result.final_sleep_idx);
+    assert_range(0, 60, NK_STAGE_DEEP);
+}
+
+static void test_light_sleep_and_real_timestamps(void) {
+    prepare(60, 2);
+    input.start_ms = INT64_C(1794326400000);
+    input.end_ms += input.start_ms;
+    estimate();
+    assert_range(0, 60, NK_STAGE_LIGHT);
+}
+
+static void test_awake_and_posture_weight(void) {
+    prepare(60, 3);
+    estimate();
+    TEST_ASSERT_EQUAL_INT(-1, result.onset_idx);
+    TEST_ASSERT_EQUAL_INT(-1, result.final_sleep_idx);
+    assert_range(0, 60, NK_STAGE_WAKE);
+
+    prepare(60, 0);
+    for (size_t i = 0; i < 60; ++i) {
+        epochs[i].posture = (nk_optional_int){1, 1};
+    }
+    estimate();
+    assert_range(0, 60, NK_STAGE_WAKE);
+}
+
+static void test_missing_data_stays_unknown(void) {
+    prepare(120, 2);
+    epochs[30].acc_cov = 0.79;
+    epochs[31].move_n.has_value = 0;
+    estimate();
+    TEST_ASSERT_EQUAL_UINT8(NK_STAGE_UNKNOWN, result.stages[30]);
+    TEST_ASSERT_EQUAL_UINT8(NK_STAGE_UNKNOWN, result.stages[31]);
+}
+
+static void test_two_sleep_epochs_between_wake_are_removed(void) {
+    prepare(60, 6);
+    epochs[30].move_n.value = 0;
+    epochs[31].move_n.value = 0;
+    estimate();
+    assert_range(0, 60, NK_STAGE_WAKE);
+}
+
+static void test_three_sleep_epochs_are_retained(void) {
+    prepare(60, 6);
+    for (size_t i = 30; i < 33; ++i) {
+        epochs[i].move_n.value = 0;
+    }
+
+    config.onset_epochs = 3;
+    estimate();
+    TEST_ASSERT_EQUAL_INT(30, result.onset_idx);
+    TEST_ASSERT_EQUAL_INT(32, result.final_sleep_idx);
+    assert_range(30, 33, NK_STAGE_LIGHT);
+}
+
+static void test_isolated_weak_wake_is_smoothed(void) {
+    prepare(60, 2);
+    epochs[26].move_n.value = 4;
+    epochs[30].move_n.value = 3;
+    estimate();
+    TEST_ASSERT_EQUAL_UINT8(NK_STAGE_WAKE, result.stages[26]);
+    TEST_ASSERT_EQUAL_UINT8(NK_STAGE_LIGHT, result.stages[30]);
+
+    epochs[30].move_n.value = 5;
+    estimate();
+    TEST_ASSERT_EQUAL_UINT8(NK_STAGE_WAKE, result.stages[30]);
+}
+
+static void test_unknown_keeps_its_weight_in_the_denominator(void) {
+    prepare(120, 2);
+    epochs[30].move_n.value = 4;
+    epochs[31].acc_cov = 0.0;
+    config.wake_threshold = 3.0;
+    estimate();
+    TEST_ASSERT_EQUAL_UINT8(NK_STAGE_LIGHT, result.stages[30]);
+    TEST_ASSERT_EQUAL_UINT8(NK_STAGE_UNKNOWN, result.stages[31]);
+}
+
+static void test_twenty_epoch_onset_boundary(void) {
+    prepare(120, 2);
+    for (size_t i = 19; i < 120; i += 20) {
+        epochs[i].acc_cov = 0.0;
+    }
+    estimate();
+    TEST_ASSERT_EQUAL_INT(-1, result.onset_idx);
+    TEST_ASSERT_EQUAL_UINT8(NK_STAGE_WAKE, result.stages[0]);
+
+    epochs[19].acc_cov = 1.0;
+    epochs[20].acc_cov = 0.0;
+    estimate();
+    TEST_ASSERT_EQUAL_INT(0, result.onset_idx);
+    TEST_ASSERT_EQUAL_INT(118, result.final_sleep_idx);
+    TEST_ASSERT_EQUAL_UINT8(NK_STAGE_LIGHT, result.stages[19]);
+}
+
+static void test_sleep_before_onset_becomes_wake(void) {
+    prepare(120, 2);
+    epochs[10].acc_cov = 0.0;
+    estimate();
+    TEST_ASSERT_EQUAL_INT(11, result.onset_idx);
+    assert_range(0, 10, NK_STAGE_WAKE);
+    TEST_ASSERT_EQUAL_UINT8(NK_STAGE_UNKNOWN, result.stages[10]);
+}
+
+static void test_six_candidate_deep_epochs_are_required(void) {
+    prepare(60, 2);
+    for (size_t i = 20; i < 45; ++i) {
+        epochs[i].move_n.value = 0;
+    }
+    estimate();
+    assert_range(0, 60, NK_STAGE_LIGHT);
+
+    epochs[45].move_n.value = 0;
+    estimate();
+    assert_range(30, 36, NK_STAGE_DEEP);
+}
+
+static void test_breath_variation_and_sample_threshold(void) {
+    prepare(60, 0);
+    config.deep_half_window = 60;
+
+    for (size_t i = 0; i < 5; ++i) {
+        epochs[i].breath_q = (nk_optional_double){1, 0.6};
+        epochs[i].breath_bpm = (nk_optional_double){1, i % 2 ? 11.0 : 9.0};
+    }
+    estimate();
+    assert_range(0, 60, NK_STAGE_DEEP);
+
+    epochs[5].breath_q = (nk_optional_double){1, 0.6};
+    epochs[5].breath_bpm = (nk_optional_double){1, 11.0};
+    estimate();
+    assert_range(0, 60, NK_STAGE_LIGHT);
+
+    epochs[5].breath_q.value = 0.599;
+    estimate();
+    assert_range(0, 60, NK_STAGE_DEEP);
+}
+
+static void test_equal_threshold_is_not_wake(void) {
+    prepare(60, 0);
+    config.wake_threshold = 0.0;
+    estimate();
+    assert_range(0, 60, NK_STAGE_DEEP);
+}
+
+static void test_failed_quality_has_no_stages(void) {
+    prepare(59, 0);
+    estimate();
+    TEST_ASSERT_EQUAL_INT(NK_ANALYSIS_QUALITY_FAILED, result.quality.quality);
+    TEST_ASSERT_EQUAL_UINT(0, result.stage_count);
+    TEST_ASSERT_EQUAL_INT(-1, result.onset_idx);
+
+    prepare(60, 0);
+    input.analysis_error = 1;
+    estimate();
+    TEST_ASSERT_EQUAL_UINT(0, result.stage_count);
+    TEST_ASSERT_EQUAL_UINT(NK_ANALYSIS_Q11, result.quality.reasons);
+}
+
+static void test_invalid_config_and_arguments(void) {
+    prepare(60, 0);
+    TEST_ASSERT_EQUAL_INT(NK_ERROR_ARGUMENT, nk_analysis_estimate_stages(NULL, NULL, &result));
+    TEST_ASSERT_EQUAL_INT(NK_ERROR_ARGUMENT, nk_analysis_estimate_stages(&input, NULL, NULL));
+
+    config.wake_threshold = NAN;
+    TEST_ASSERT_EQUAL_INT(NK_ERROR_ARGUMENT, nk_analysis_estimate_stages(&input, &config, &result));
+
+    config = nk_analysis_stage_default_config();
+    config.onset_epochs = 0;
+    TEST_ASSERT_EQUAL_INT(NK_ERROR_ARGUMENT, nk_analysis_estimate_stages(&input, &config, &result));
+
+    config = nk_analysis_stage_default_config();
+    config.deep_half_window = NK_ANALYSIS_STAGE_CAPACITY + 1;
+    TEST_ASSERT_EQUAL_INT(NK_ERROR_ARGUMENT, nk_analysis_estimate_stages(&input, &config, &result));
+
+    config = nk_analysis_stage_default_config();
+    config.deep_min_run = 0;
+    TEST_ASSERT_EQUAL_INT(NK_ERROR_ARGUMENT, nk_analysis_estimate_stages(&input, &config, &result));
+}
+
+static void test_invalid_features_leave_output_unchanged(void) {
+    prepare(60, 0);
+    result.onset_idx = 123;
+    result.stages[0] = NK_STAGE_WAKE;
+
+    epochs[0].move_n.value = 31;
+    TEST_ASSERT_EQUAL_INT(NK_ERROR_FORMAT, nk_analysis_estimate_stages(&input, NULL, &result));
+
+    epochs[0].move_n.value = 0;
+    epochs[0].posture = (nk_optional_int){1, 2};
+    TEST_ASSERT_EQUAL_INT(NK_ERROR_FORMAT, nk_analysis_estimate_stages(&input, NULL, &result));
+
+    epochs[0].posture.has_value = 0;
+    epochs[0].breath_q = (nk_optional_double){1, NAN};
+    TEST_ASSERT_EQUAL_INT(NK_ERROR_FORMAT, nk_analysis_estimate_stages(&input, NULL, &result));
+
+    epochs[0].breath_q.has_value = 0;
+    epochs[0].breath_bpm = (nk_optional_double){1, 0.0};
+    TEST_ASSERT_EQUAL_INT(NK_ERROR_FORMAT, nk_analysis_estimate_stages(&input, NULL, &result));
+
+    TEST_ASSERT_EQUAL_INT(123, result.onset_idx);
+    TEST_ASSERT_EQUAL_UINT8(NK_STAGE_WAKE, result.stages[0]);
+}
+
+static void test_capacity_limit(void) {
+    prepare(NK_ANALYSIS_STAGE_CAPACITY, 2);
+    estimate();
+    TEST_ASSERT_EQUAL_UINT(NK_ANALYSIS_STAGE_CAPACITY, result.stage_count);
+    TEST_ASSERT_EQUAL_INT(NK_ANALYSIS_STAGE_CAPACITY - 1, result.final_sleep_idx);
+
+    ++input.epoch_count;
+    TEST_ASSERT_EQUAL_INT(NK_ERROR_FORMAT, nk_analysis_estimate_stages(&input, NULL, &result));
+}
+
+int main(void) {
+    UNITY_BEGIN();
+    RUN_TEST(test_defaults_and_quiet_sleep);
+    RUN_TEST(test_light_sleep_and_real_timestamps);
+    RUN_TEST(test_awake_and_posture_weight);
+    RUN_TEST(test_missing_data_stays_unknown);
+    RUN_TEST(test_two_sleep_epochs_between_wake_are_removed);
+    RUN_TEST(test_three_sleep_epochs_are_retained);
+    RUN_TEST(test_isolated_weak_wake_is_smoothed);
+    RUN_TEST(test_unknown_keeps_its_weight_in_the_denominator);
+    RUN_TEST(test_twenty_epoch_onset_boundary);
+    RUN_TEST(test_sleep_before_onset_becomes_wake);
+    RUN_TEST(test_six_candidate_deep_epochs_are_required);
+    RUN_TEST(test_breath_variation_and_sample_threshold);
+    RUN_TEST(test_equal_threshold_is_not_wake);
+    RUN_TEST(test_failed_quality_has_no_stages);
+    RUN_TEST(test_invalid_config_and_arguments);
+    RUN_TEST(test_invalid_features_leave_output_unchanged);
+    RUN_TEST(test_capacity_limit);
+    return UNITY_END();
+}
