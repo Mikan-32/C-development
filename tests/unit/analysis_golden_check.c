@@ -102,6 +102,32 @@ static const char *score_label(nk_analysis_score_label label) {
     return NULL;
 }
 
+static const char *score_focus(const nk_analysis_score_result *score) {
+    static const char *names[] = {"duration", "latency", "continuity", "efficiency", "regularity"};
+    return score->has_focus ? names[score->focus] : NULL;
+}
+
+/* [始まり, 終わり（含まない）, 段階] の並び。最大の区間数でも容量に収まる。 */
+static int stage_blocks_json(const nk_analysis_stage_blocks *blocks, char *json, size_t capacity) {
+    size_t used = 0;
+    json[used++] = '[';
+    for (size_t i = 0; i < blocks->count; ++i) {
+        const nk_analysis_stage_block *block = &blocks->blocks[i];
+        int count = snprintf(json + used, capacity - used, "%s[%d,%d,%d]", i > 0 ? "," : "",
+                             block->start_idx, block->end_idx, block->stage);
+        if (count < 0 || (size_t)count >= capacity - used) {
+            return 0;
+        }
+        used += (size_t)count;
+    }
+    if (capacity - used < 2) {
+        return 0;
+    }
+    json[used++] = ']';
+    json[used] = '\0';
+    return 1;
+}
+
 static int write_result(nk_data *data, const nk_app_night_analysis *analysis, int64_t start_ms) {
     nk_data_night_result stored;
     int found = 0;
@@ -140,6 +166,11 @@ static int write_result(nk_data *data, const nk_app_night_analysis *analysis, in
     }
     hypnogram[used++] = ']';
     hypnogram[used] = '\0';
+    /* 1区間は "[1679,1680,3]," の14文字以内。 */
+    char blocks[14 * NK_ANALYSIS_STAGE_BLOCK_CAPACITY + 3];
+    if (!stage_blocks_json(&analysis->stage_blocks, blocks, sizeof(blocks))) {
+        return 0;
+    }
     static const char *sql =
         "WITH reason_names(name,bit) AS (VALUES('Q01',2),('Q02',4),('Q03',8),('Q04',16),"
         "('Q05',32),('Q06',64),('Q07',128),('Q08',256),('Q09',512),('Q10',1024),('Q11',2048)) "
@@ -153,7 +184,8 @@ static int write_result(nk_data *data, const nk_app_night_analysis *analysis, in
         "'snore_min',snore_min,'breath_bpm',breath_bpm,'onset_idx',?2,'final_wake_idx',?3,"
         "'score',score,'score_parts',json(score_parts),'score_reference_only',"
         "json(CASE score_reference_only WHEN 1 THEN 'true' ELSE 'false' END),"
-        "'score_label',?4,'hypnogram',json(?1)) FROM night_result WHERE session_id=1;";
+        "'score_label',?4,'hypnogram',json(?1),'stage_blocks',json(?5),'score_focus',?6) "
+        "FROM night_result WHERE session_id=1;";
     sqlite3_stmt *statement = NULL;
     int result = sqlite3_prepare_v2(data->database, sql, -1, &statement, NULL);
     if (result == SQLITE_OK) {
@@ -171,6 +203,14 @@ static int write_result(nk_data *data, const nk_app_night_analysis *analysis, in
         const char *label = score_label(analysis->score.label);
         result = label == NULL ? sqlite3_bind_null(statement, 4)
                                : sqlite3_bind_text(statement, 4, label, -1, SQLITE_STATIC);
+    }
+    if (result == SQLITE_OK) {
+        result = sqlite3_bind_text(statement, 5, blocks, -1, SQLITE_TRANSIENT);
+    }
+    if (result == SQLITE_OK) {
+        const char *focus = score_focus(&analysis->score);
+        result = focus == NULL ? sqlite3_bind_null(statement, 6)
+                               : sqlite3_bind_text(statement, 6, focus, -1, SQLITE_STATIC);
     }
     if (result == SQLITE_OK) {
         if (sqlite3_step(statement) != SQLITE_ROW) {

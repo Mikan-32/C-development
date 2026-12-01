@@ -21,6 +21,8 @@ typedef struct nk_app_night_analysis {
     char night_date[11];
 
     nk_analysis_stage_result stages;
+    /* 日の表示の帯（AI-3の7.1）。stagesと計測時の現地時刻から作り、DBには保存しない。 */
+    nk_analysis_stage_blocks stage_blocks;
     nk_analysis_metrics metrics;
     nk_analysis_audio_metrics audio;
     nk_analysis_score_result score;

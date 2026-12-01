@@ -3,6 +3,8 @@
 #include <math.h>
 
 #define NK_STAGE_MIN_BREATH_SAMPLES 6
+#define NK_STAGE_EPOCH_MS           INT64_C(30000)
+#define NK_STAGE_BLOCK_MS           ((int64_t)NK_ANALYSIS_STAGE_BLOCK_MINUTES * 60000)
 
 nk_analysis_stage_config nk_analysis_stage_default_config(void) {
     return (nk_analysis_stage_config){2.5, 20, 10, 6};
@@ -219,5 +221,67 @@ nk_result nk_analysis_estimate_stages(const nk_analysis_quality_input *input,
     }
 
     *out_result = result;
+    return NK_OK;
+}
+
+static int block_stage(const uint8_t *stages, size_t start, size_t end, int merge_sleep) {
+    size_t counts[NK_STAGE_DEEP + 1] = {0};
+    for (size_t i = start; i < end; ++i) {
+        ++counts[merge_sleep && stages[i] == NK_STAGE_DEEP ? NK_STAGE_LIGHT : stages[i]];
+    }
+    if (counts[NK_STAGE_UNKNOWN] * 2 >= end - start) {
+        return NK_STAGE_UNKNOWN;
+    }
+    /* 同じ数なら覚醒→浅い→深いの順に選び、深い眠りを多く見せない。 */
+    int best = NK_STAGE_WAKE;
+    for (int stage = NK_STAGE_LIGHT; stage <= NK_STAGE_DEEP; ++stage) {
+        if (counts[stage] > counts[best]) {
+            best = stage;
+        }
+    }
+    return best;
+}
+
+nk_result nk_analysis_make_stage_blocks(const nk_analysis_stage_result *stages, int64_t start_ms,
+                                        int tz_min, nk_analysis_stage_blocks *out_blocks) {
+    if (stages == NULL || out_blocks == NULL || stages->stage_count > NK_ANALYSIS_STAGE_CAPACITY) {
+        return NK_ERROR_ARGUMENT;
+    }
+    size_t count = stages->stage_count;
+    for (size_t i = 0; i < count; ++i) {
+        if (stages->stages[i] > NK_STAGE_DEEP) {
+            return NK_ERROR_FORMAT;
+        }
+    }
+
+    /* 先に区切りの長さで余りを取り、UTCミリ秒とタイムゾーンの加算のオーバーフローを避ける。 */
+    int64_t offset = (start_ms % NK_STAGE_BLOCK_MS + (int64_t)tz_min * 60000 % NK_STAGE_BLOCK_MS) %
+                     NK_STAGE_BLOCK_MS;
+    if (offset < 0) {
+        offset += NK_STAGE_BLOCK_MS;
+    }
+    int merge_sleep = stages->quality.quality == NK_ANALYSIS_QUALITY_INSUFFICIENT;
+
+    nk_analysis_stage_blocks result = {0};
+    for (size_t start = 0; start < count;) {
+        int64_t block = (offset + (int64_t)start * NK_STAGE_EPOCH_MS) / NK_STAGE_BLOCK_MS;
+        size_t end = start + 1;
+        while (end < count &&
+               (offset + (int64_t)end * NK_STAGE_EPOCH_MS) / NK_STAGE_BLOCK_MS == block) {
+            ++end;
+        }
+
+        int stage = block_stage(stages->stages, start, end, merge_sleep);
+        if (result.count > 0 && result.blocks[result.count - 1].stage == stage) {
+            result.blocks[result.count - 1].end_idx = (int)end;
+        } else if (result.count < NK_ANALYSIS_STAGE_BLOCK_CAPACITY) {
+            result.blocks[result.count++] = (nk_analysis_stage_block){(int)start, (int)end, stage};
+        } else {
+            return NK_ERROR_FORMAT;
+        }
+        start = end;
+    }
+
+    *out_blocks = result;
     return NK_OK;
 }

@@ -264,6 +264,119 @@ static void test_capacity_limit(void) {
     TEST_ASSERT_EQUAL_INT(NK_ERROR_FORMAT, nk_analysis_estimate_stages(&input, NULL, &result));
 }
 
+/* UTCの0時。15分の倍数なので、区切りの位置は時刻の分だけで決まる。 */
+#define NK_TEST_DAY_MS         INT64_C(1794268800000)
+#define NK_TEST_CLOCK_MS(h, m) (NK_TEST_DAY_MS + ((int64_t)(h) * 60 + (m)) * INT64_C(60000))
+
+static nk_analysis_stage_blocks blocks;
+
+static void fill(size_t start, size_t end, uint8_t stage) {
+    for (size_t i = start; i < end; ++i) {
+        result.stages[i] = stage;
+    }
+    if (end > result.stage_count) {
+        result.stage_count = end;
+    }
+}
+
+static void make_blocks(int64_t start_ms, int tz_min) {
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_analysis_make_stage_blocks(&result, start_ms, tz_min, &blocks));
+}
+
+static void assert_block(size_t index, int start, int end, int stage) {
+    TEST_ASSERT_TRUE(index < blocks.count);
+    TEST_ASSERT_EQUAL_INT(start, blocks.blocks[index].start_idx);
+    TEST_ASSERT_EQUAL_INT(end, blocks.blocks[index].end_idx);
+    TEST_ASSERT_EQUAL_INT(stage, blocks.blocks[index].stage);
+}
+
+static void test_blocks_follow_local_quarter_hours(void) {
+    fill(0, 16, NK_STAGE_WAKE);
+    fill(16, 40, NK_STAGE_LIGHT);
+
+    /* 23:30始まりなら、最初の区切りは30エポック（覚醒16・浅い14）。 */
+    make_blocks(NK_TEST_CLOCK_MS(23, 30), 0);
+    TEST_ASSERT_EQUAL_UINT(2, blocks.count);
+    assert_block(0, 0, 30, NK_STAGE_WAKE);
+    assert_block(1, 30, 40, NK_STAGE_LIGHT);
+
+    /* 現地23:37始まりなら、最初の区切りは23:45までの16エポック。
+     * UTCとの差を足して決める。最後の組は、UTCの余りとの和が負になる場合。 */
+    const int64_t starts[] = {NK_TEST_CLOCK_MS(23, 37), NK_TEST_CLOCK_MS(23, 30),
+                              NK_TEST_CLOCK_MS(14, 37), NK_TEST_CLOCK_MS(29, 7),
+                              NK_TEST_CLOCK_MS(23, 45)};
+    const int zones[] = {0, 7, 540, -330, -8};
+    for (size_t i = 0; i < sizeof(zones) / sizeof(zones[0]); ++i) {
+        make_blocks(starts[i], zones[i]);
+        TEST_ASSERT_EQUAL_UINT(2, blocks.count);
+        assert_block(0, 0, 16, NK_STAGE_WAKE);
+        assert_block(1, 16, 40, NK_STAGE_LIGHT);
+    }
+}
+
+static void test_blocks_unknown_majority_ties_and_merging(void) {
+    fill(0, 15, NK_STAGE_UNKNOWN); /* 半分が不明なら「取得なし」 */
+    fill(15, 30, NK_STAGE_LIGHT);
+    fill(30, 44, NK_STAGE_UNKNOWN); /* 不明は半分未満。覚醒と深いが同数なら覚醒 */
+    fill(44, 52, NK_STAGE_WAKE);
+    fill(52, 60, NK_STAGE_DEEP);
+    fill(60, 75, NK_STAGE_LIGHT); /* 浅いと深いが同数なら浅い */
+    fill(75, 90, NK_STAGE_DEEP);
+    fill(90, 100, NK_STAGE_LIGHT); /* 深いが続く区切りは1つにまとめる */
+    fill(100, 150, NK_STAGE_DEEP);
+
+    make_blocks(NK_TEST_CLOCK_MS(0, 0), 0);
+    TEST_ASSERT_EQUAL_UINT(4, blocks.count);
+    assert_block(0, 0, 30, NK_STAGE_UNKNOWN);
+    assert_block(1, 30, 60, NK_STAGE_WAKE);
+    assert_block(2, 60, 90, NK_STAGE_LIGHT);
+    assert_block(3, 90, 150, NK_STAGE_DEEP);
+}
+
+static void test_blocks_merge_light_and_deep_when_insufficient(void) {
+    fill(0, 10, NK_STAGE_LIGHT);
+    fill(10, 30, NK_STAGE_DEEP);
+    fill(30, 42, NK_STAGE_WAKE);
+    fill(42, 51, NK_STAGE_LIGHT);
+    fill(51, 60, NK_STAGE_DEEP);
+
+    make_blocks(NK_TEST_CLOCK_MS(0, 0), 0);
+    TEST_ASSERT_EQUAL_UINT(2, blocks.count);
+    assert_block(0, 0, 30, NK_STAGE_DEEP);
+    assert_block(1, 30, 60, NK_STAGE_WAKE);
+
+    /* 眠り（浅い9＋深い9）が覚醒12より多い。「眠り」は浅いの値で返す。 */
+    result.quality.quality = NK_ANALYSIS_QUALITY_INSUFFICIENT;
+    make_blocks(NK_TEST_CLOCK_MS(0, 0), 0);
+    TEST_ASSERT_EQUAL_UINT(1, blocks.count);
+    assert_block(0, 0, 60, NK_STAGE_LIGHT);
+}
+
+static void test_blocks_capacity_and_invalid_input(void) {
+    make_blocks(NK_TEST_CLOCK_MS(23, 30), 0);
+    TEST_ASSERT_EQUAL_UINT(0, blocks.count);
+
+    /* 23:44:30始まりは最初の区切りが1エポックで、区切りの数が最も多くなる。 */
+    for (size_t i = 0; i < NK_ANALYSIS_STAGE_CAPACITY; ++i) {
+        fill(i, i + 1, (i + 29) / 30 % 2 ? NK_STAGE_LIGHT : NK_STAGE_WAKE);
+    }
+    make_blocks(NK_TEST_CLOCK_MS(23, 44) + 30000, 0);
+    TEST_ASSERT_EQUAL_UINT(57, blocks.count);
+    TEST_ASSERT_TRUE(blocks.count <= NK_ANALYSIS_STAGE_BLOCK_CAPACITY);
+    assert_block(0, 0, 1, NK_STAGE_WAKE);
+    assert_block(56, 1651, NK_ANALYSIS_STAGE_CAPACITY, NK_STAGE_WAKE);
+
+    blocks.count = 99;
+    TEST_ASSERT_EQUAL_INT(NK_ERROR_ARGUMENT, nk_analysis_make_stage_blocks(NULL, 0, 0, &blocks));
+    TEST_ASSERT_EQUAL_INT(NK_ERROR_ARGUMENT, nk_analysis_make_stage_blocks(&result, 0, 0, NULL));
+    result.stage_count = NK_ANALYSIS_STAGE_CAPACITY + 1;
+    TEST_ASSERT_EQUAL_INT(NK_ERROR_ARGUMENT, nk_analysis_make_stage_blocks(&result, 0, 0, &blocks));
+    result.stage_count = NK_ANALYSIS_STAGE_CAPACITY;
+    result.stages[5] = NK_STAGE_DEEP + 1;
+    TEST_ASSERT_EQUAL_INT(NK_ERROR_FORMAT, nk_analysis_make_stage_blocks(&result, 0, 0, &blocks));
+    TEST_ASSERT_EQUAL_UINT(99, blocks.count);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_defaults_and_quiet_sleep);
@@ -283,5 +396,9 @@ int main(void) {
     RUN_TEST(test_invalid_config_and_arguments);
     RUN_TEST(test_invalid_features_leave_output_unchanged);
     RUN_TEST(test_capacity_limit);
+    RUN_TEST(test_blocks_follow_local_quarter_hours);
+    RUN_TEST(test_blocks_unknown_majority_ties_and_merging);
+    RUN_TEST(test_blocks_merge_light_and_deep_when_insufficient);
+    RUN_TEST(test_blocks_capacity_and_invalid_input);
     return UNITY_END();
 }
