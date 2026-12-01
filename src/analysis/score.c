@@ -96,6 +96,26 @@ static nk_result round_value(double value, int digits, double *out_value) {
     return NK_OK;
 }
 
+static void choose_focus(const int weights[NK_SCORE_PART_COUNT], nk_analysis_score_result *result) {
+    /* 配点の大きい順。達成率が同じなら先の項目を残す。 */
+    static const nk_analysis_score_part order[] = {NK_SCORE_PART_DURATION, NK_SCORE_PART_CONTINUITY,
+                                                   NK_SCORE_PART_LATENCY, NK_SCORE_PART_EFFICIENCY,
+                                                   NK_SCORE_PART_REGULARITY};
+    double lowest = 0.9;
+    for (size_t i = 0; i < sizeof(order) / sizeof(order[0]); ++i) {
+        nk_analysis_score_part part = order[i];
+        if (!result->parts[part].has_value) {
+            continue;
+        }
+        double rate = result->parts[part].value / weights[part];
+        if (rate < lowest) {
+            lowest = rate;
+            result->has_focus = 1;
+            result->focus = part;
+        }
+    }
+}
+
 static nk_analysis_score_label choose_label(int score, int reference_only) {
     return reference_only ? NK_SCORE_LABEL_REFERENCE
            : score >= 85  ? NK_SCORE_LABEL_VERY_GOOD
@@ -181,6 +201,7 @@ nk_result nk_analysis_calculate_score(const nk_analysis_quality_result *quality,
             result.parts[i] = (nk_optional_double){1, points};
         }
     }
+    choose_focus(weights, &result);
 
     double score;
     status = round_value(100.0 * total / result.usable_weight, 0, &score);

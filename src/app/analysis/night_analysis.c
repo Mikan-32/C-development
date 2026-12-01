@@ -75,6 +75,11 @@ static nk_result calculate(const nk_data_measurement *measurement,
     if (status != NK_OK) {
         return status;
     }
+    status = nk_analysis_make_stage_blocks(&result->stages, measurement->start_ms,
+                                           measurement->tz_min, &result->stage_blocks);
+    if (status != NK_OK) {
+        return status;
+    }
     status = nk_analysis_calculate_metrics(&input, &result->stages, &result->metrics);
     if (status != NK_OK) {
         return status;

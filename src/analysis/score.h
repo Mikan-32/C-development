@@ -40,6 +40,9 @@ typedef struct nk_analysis_score_result {
     int usable_weight;
     int reference_only;
     nk_analysis_score_label label;
+    /* 強調する項目（AI-4の3章）。has_focus=0なら強調しない。 */
+    int has_focus;
+    nk_analysis_score_part focus;
 } nk_analysis_score_result;
 
 nk_analysis_score_context nk_analysis_score_default_context(void);
@@ -52,6 +55,8 @@ nk_analysis_score_context nk_analysis_score_default_context(void);
  * 規則性は品質OKかつ寝つき時刻ありの夜が3夜以上のときだけ使う。
  * score.has_value=0なら非表示。partsも未設定で、0点とは区別する。
  * partsは項目別の点数（小数2桁）。usable_weightは利用できた配点の合計。
+ * focusは達成率（点数÷配点）が最も低い項目。同じなら配点の大きい順
+ * （睡眠時間→連続性→寝つき→効率→規則性）で先の項目。すべて0.9以上かスコアなしならhas_focus=0。
  * 入力は借用し、保持・変更・解放しない。出力は呼び出し側が所有する。
  * 不正な引数・設定はNK_ERROR_ARGUMENT、不正な指標はNK_ERROR_FORMAT。
  * エラー時はout_resultを変更しない。動的確保・解放は不要。
