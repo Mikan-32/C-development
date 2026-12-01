@@ -16,9 +16,17 @@ WEIGHTS = {-4: 0.04, -3: 0.04, -2: 0.06, -1: 0.10, 0: 0.50, 1: 0.14, 2: 0.12}
 THETA_WAKE = 2.5
 POSTURE_WEIGHT = 10
 ONSET_RUN = 20
+SMOOTH_SLEEP_MIN_RUN = 3        # 覚醒にはさまれた、これより短い睡眠は覚醒にする（2.2 の規則 1）
+SMOOTH_WAKE_MAX_ACTIVITY = 3    # 睡眠にはさまれた 1 エポックの覚醒で、a_t がこれ以下なら睡眠にする（規則 2）
 DEEP_HALF_WINDOW = 10
+DEEP_MAX_ACTIVITY = 1           # 深い眠りの静かさ（2.4 の条件 1）
+BREATH_Q_MIN = 0.6              # 呼吸数が「取れている」エポックの breath_q（2.4 の条件 2）
+BREATH_MIN_EPOCHS = 6           # 範囲の中に、取れているエポックがこの数以上あれば条件 2 を使う
+BREATH_CV_MAX = 0.1             # 呼吸数のばらつき（変動係数）の上限
 DEEP_MIN_RUN = 6
+DEEP_MAX_RATIO = 0.35           # 深い眠りが睡眠時間のこの割合を超えたら、段階を参考値にする（2.5）
 AWAKENING_MIN_RUN = 4
+BLOCK_MIN = 15                  # 日の表示の帯のまとめ（AI-3 の 7.1）
 
 UNKNOWN, WAKE, LIGHT, DEEP = 0, 1, 2, 3
 
@@ -55,9 +63,11 @@ class NightResult:
     snore_min: float | None = None
     breath_bpm: float | None = None
     hypnogram: list[int] = field(default_factory=list)
+    stage_blocks: list[list[int]] = field(default_factory=list)
     score: int | None = None
     score_parts: dict | None = None
     score_reference_only: bool = False
+    score_focus: str | None = None
 
 
 # ------------------------------------------------------------------ AI-2
@@ -134,12 +144,13 @@ def estimate_stages(epochs: list[dict], theta: float = THETA_WAKE) -> list[int]:
         st[t] = WAKE if num / den > theta else LIGHT  # LIGHT = 睡眠（深い・浅いは後で分ける）
     # 整える規則 1：覚醒にはさまれた 3 エポック未満の睡眠 → 覚醒
     for s, ln in list(_runs(st, LIGHT)):
-        if ln < 3 and s > 0 and s + ln < n and st[s - 1] == WAKE and st[s + ln] == WAKE:
+        if ln < SMOOTH_SLEEP_MIN_RUN and s > 0 and s + ln < n and st[s - 1] == WAKE and st[s + ln] == WAKE:
             for i in range(s, s + ln):
                 st[i] = WAKE
     # 整える規則 2：睡眠にはさまれた 1 エポックの覚醒で a ≤ 3 → 睡眠
     for t in range(1, n - 1):
-        if st[t] == WAKE and st[t - 1] == LIGHT and st[t + 1] == LIGHT and a[t] is not None and a[t] <= 3:
+        if (st[t] == WAKE and st[t - 1] == LIGHT and st[t + 1] == LIGHT and a[t] is not None
+                and a[t] <= SMOOTH_WAKE_MAX_ACTIVITY):
             st[t] = LIGHT
     return st
 
@@ -153,13 +164,13 @@ def _deep_pass(epochs, st):
             continue
         lo, hi = max(0, t - DEEP_HALF_WINDOW), min(n, t + DEEP_HALF_WINDOW + 1)
         win = a[lo:hi]
-        if any(x is None or x > 1 for x in win):
+        if any(x is None or x > DEEP_MAX_ACTIVITY for x in win):
             continue
         br = [epochs[i]["breath_bpm"] for i in range(lo, hi)
-              if (epochs[i].get("breath_q") or 0) >= 0.6 and epochs[i].get("breath_bpm") is not None]
-        if len(br) >= 6:
+              if (epochs[i].get("breath_q") or 0) >= BREATH_Q_MIN and epochs[i].get("breath_bpm") is not None]
+        if len(br) >= BREATH_MIN_EPOCHS:
             m = statistics.fmean(br)
-            if m <= 0 or statistics.pstdev(br) / m >= 0.1:
+            if m <= 0 or statistics.pstdev(br) / m >= BREATH_CV_MAX:
                 continue
         cand[t] = True
     out = list(st)
@@ -194,6 +205,7 @@ def analyze_night(session: dict, epochs: list[dict], history_onsets: list[float]
     if onset is None:
         res.tst_min = 0.0
         res.hypnogram = [UNKNOWN if x == UNKNOWN else WAKE for x in st]
+        res.stage_blocks = stage_blocks(res.hypnogram, session["start_clock_min"])
         res.confidence = "LOW"
         return res
     final = max(i for i, x in enumerate(st) if x == LIGHT)
@@ -214,6 +226,8 @@ def analyze_night(session: dict, epochs: list[dict], history_onsets: list[float]
     res.wake_min = st.count(WAKE) * EPOCH_MIN
     res.turns = sum(1 for e in epochs if e["acc_cov"] >= 0.8 and e.get("posture"))
     res.hypnogram = st
+    # 日の表示の帯。不足の夜は浅い・深いを合わせて「眠り」として数える（AI-3 の 7.1）
+    res.stage_blocks = stage_blocks(st, session["start_clock_min"], merge_sleep=quality == "INSUFFICIENT")
     # 確からしさ
     offbed = any(e["flags"] & F_OFFBED for e in epochs if e["acc_cov"] >= 0.8)
     if quality == "OK" and valid_n / n >= 0.9 and session.get("placement") == "OK" and not offbed:
@@ -223,7 +237,7 @@ def analyze_night(session: dict, epochs: list[dict], history_onsets: list[float]
     else:
         res.confidence = "LOW"
     res.stage_confidence = "MED" if res.confidence in ("HIGH", "MED") else "LOW"
-    if res.tst_min and res.deep_min / res.tst_min > 0.35:
+    if res.tst_min and res.deep_min / res.tst_min > DEEP_MAX_RATIO:
         res.stage_confidence = "LOW"
     # いびき・呼吸（AI-2 の 2 章）
     if session.get("mic_used", True):
@@ -242,7 +256,40 @@ def analyze_night(session: dict, epochs: list[dict], history_onsets: list[float]
     if "Q07" in res.reasons:
         # ベッドの上にない疑い：動きが記録されず満点に近くなるため、参考値としても出さない（AI-7 の失敗例 1）
         res.score, res.score_parts = None, None
+    res.score_focus = score_focus(res.score_parts)
     return res
+
+
+def stage_blocks(hyp: list[int], start_clock_min: float, merge_sleep: bool = False) -> list[list[int]]:
+    """日の表示の帯（AI-3 の 7.1）。[始まりのエポック, 終わりのエポック（含まない）, 段階] の並び。
+
+    時刻の 0・15・30・45 分で区切り、半分以上が不明なら不明、それ以外は最も多い段階（同数なら 覚醒→浅い→深い）。
+    merge_sleep が真なら、浅い・深いを合わせて「眠り」として数え、浅い（LIGHT）の値で返す。
+    """
+    if not hyp:
+        return []
+    first = int(start_clock_min // BLOCK_MIN)
+    groups: list[list[int]] = []  # [始まり, 終わり]
+    for i in range(len(hyp)):
+        b = int((start_clock_min + i * EPOCH_MIN) // BLOCK_MIN) - first
+        if b == len(groups):
+            groups.append([i, i + 1])
+        else:
+            groups[-1][1] = i + 1
+    out: list[list[int]] = []
+    for s0, e0 in groups:
+        seg = [LIGHT if merge_sleep and x == DEEP else x for x in hyp[s0:e0]]
+        n_unknown = seg.count(UNKNOWN)
+        if n_unknown * 2 >= len(seg):
+            stage = UNKNOWN
+        else:
+            # 同じ数なら 覚醒 → 浅い → 深い の順（深い眠りを多く見せない）
+            stage = max((WAKE, LIGHT, DEEP), key=lambda v: (seg.count(v), -v))
+        if out and out[-1][2] == stage:
+            out[-1][1] = e0
+        else:
+            out.append([s0, e0, stage])
+    return out
 
 
 # ------------------------------------------------------------------ AI-4
@@ -281,6 +328,21 @@ def compute_score(r: NightResult, target: float, onset_clock: float, history_ons
     return s, {k: round(p[0] * p[1], 2) for k, p in parts.items()}
 
 
+SCORE_ORDER = ["duration", "continuity", "latency", "efficiency", "regularity"]  # 配点の大きい順（AI-4 の 3 章）
+SCORE_WEIGHT = {"duration": 30, "latency": 15, "continuity": 25, "efficiency": 15, "regularity": 15}
+
+
+def score_focus(parts: dict | None) -> str | None:
+    """強調する項目（AI-4 の 3 章）。達成率が最も低い項目。同じなら配点の大きい順。すべて 0.9 以上なら None。"""
+    if not parts:
+        return None
+    rates = {k: parts[k] / SCORE_WEIGHT[k] for k in SCORE_ORDER if k in parts}
+    low = min(rates.values())
+    if low >= 0.9:
+        return None
+    return next(k for k in SCORE_ORDER if k in rates and rates[k] == low)
+
+
 def score_label(s):
     if s is None:
         return None
@@ -301,7 +363,7 @@ def feedback_candidates(nights: list[dict], target=420) -> list[str]:
     we = [rel(x["onset_clock"]) for x in ok7 if x["weekend"]]
     if len(wd) >= 2 and len(we) >= 1 and statistics.median(we) - statistics.median(wd) >= 60:
         out.append("FB-02")
-    if sum(1 for x in ok7 if x["tst"] < target - 30) >= 3:
+    if sum(1 for x in ok7 if x["tst"] <= target - 30) >= 3:
         out.append("FB-03")
     if sum(1 for x in ok7 if x["sol"] > 30) >= 3:
         out.append("FB-04")

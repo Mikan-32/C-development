@@ -8,7 +8,13 @@ endif()
 if(NK_BUILD_PC_UI)
 # ui：すべての画面を、ウィンドウなしで作って描けるか（落ちないか）と、戻る先を確かめる
 add_executable(test_ui_screens unit/ui/test_ui_screens.c)
-target_link_libraries(test_ui_screens PRIVATE nk_ui nk_curtain nk_unity nk_options)
+target_link_libraries(test_ui_screens PRIVATE
+    nk_ui
+    nk_data
+    nk_curtain
+    nk_unity
+    nk_options
+)
 add_test(NAME ui.screens COMMAND test_ui_screens)
 
 # ui：同意画面（ON-02）と権限画面（ON-03）の操作と表示
@@ -62,3 +68,105 @@ if(NK_ENABLE_LOCAL_WAV_TESTS)
     nk_add_core_test(test_wav_sensing_replay test_wav_sensing_replay.c wav_sensing_replay nk_replay)
     set_tests_properties(wav_sensing_replay PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 endif()
+
+nk_add_core_test(nk_analysis_quality_check unit/analysis_quality_check.c analysis.quality nk_analysis)
+nk_add_core_test(nk_analysis_stage_check unit/analysis_stage_check.c analysis.stage nk_analysis)
+nk_add_core_test(nk_analysis_metrics_check unit/analysis_metrics_check.c analysis.metrics nk_analysis)
+nk_add_core_test(nk_analysis_confidence_check unit/analysis_confidence_check.c analysis.confidence nk_analysis)
+nk_add_core_test(nk_analysis_score_check unit/analysis_score_check.c analysis.score nk_analysis)
+nk_add_core_test(nk_analysis_audio_metrics_check unit/analysis_audio_metrics_check.c analysis.audio_metrics nk_analysis)
+nk_add_core_test(nk_feedback_templates_check unit/feedback_templates_check.c feedback.templates nk_feedback)
+nk_add_core_test(nk_feedback_rules_check unit/feedback_rules_check.c feedback.rules nk_feedback)
+nk_add_core_test(nk_feedback_selection_check unit/feedback_selection_check.c feedback.selection nk_feedback)
+nk_add_core_test(nk_feedback_render_check unit/feedback_render_check.c feedback.render nk_feedback)
+nk_add_core_test(nk_feedback_advice_check unit/feedback_advice_check.c feedback.advice nk_feedback)
+nk_add_core_test(nk_feedback_observations_check unit/feedback_observations_check.c feedback.observations nk_feedback)
+nk_add_core_test(nk_analysis_schema_check unit/data/test_analysis_schema.c data.analysis_schema nk_data)
+nk_add_core_test(nk_night_result_check unit/data/test_night_result.c data.night_result nk_data)
+nk_add_core_test(nk_feedback_data_check unit/data/test_feedback.c data.feedback nk_data)
+nk_add_core_test(nk_measurement_check unit/data/test_measurement.c data.measurement nk_analysis)
+nk_add_core_test(nk_app_night_analysis_check unit/app_night_analysis_check.c app.night_analysis nk_app_analysis)
+nk_add_core_test(nk_onset_history_check unit/data/test_onset_history.c data.onset_history nk_data)
+nk_add_core_test(nk_night_history_check unit/data/test_night_history.c data.night_history nk_data)
+nk_add_core_test(nk_app_feedback_inputs_check unit/app_feedback_inputs_check.c app.feedback_inputs nk_app_analysis)
+nk_add_core_test(nk_app_feedback_generate_check unit/app_feedback_generate_check.c app.feedback_generate nk_app_analysis)
+nk_add_core_test(nk_app_feedback_history_check unit/app_feedback_history_check.c app.feedback_history nk_app_analysis)
+nk_add_core_test(nk_app_analysis_job_check unit/app_analysis_job_check.c app.analysis_job nk_app_analysis)
+
+if(TARGET SDL3::SDL3)
+    nk_add_core_test(
+        nk_android_analysis_check
+        unit/android_analysis_check.c
+        platform.android_analysis
+        nk_app_analysis
+        SDL3::SDL3
+    )
+    target_sources(nk_android_analysis_check PRIVATE
+        "${PROJECT_SOURCE_DIR}/platform/android/c/android_analysis.c"
+    )
+    target_include_directories(nk_android_analysis_check PRIVATE
+        "${PROJECT_SOURCE_DIR}/platform/android/c"
+    )
+endif()
+
+if(TARGET SDL3::SDL3)
+    nk_add_core_test(
+        nk_android_analysis_flow_check
+        unit/android_analysis_flow_check.c
+        platform.android_analysis_flow
+        nk_app_analysis
+        SDL3::SDL3
+    )
+    target_sources(nk_android_analysis_flow_check PRIVATE
+        "${PROJECT_SOURCE_DIR}/platform/android/c/android_analysis.c"
+        "${PROJECT_SOURCE_DIR}/platform/android/c/android_analysis_flow.c"
+    )
+    target_include_directories(nk_android_analysis_flow_check PRIVATE
+        "${PROJECT_SOURCE_DIR}/platform/android/c"
+    )
+endif()
+
+nk_add_core_test(
+    nk_app_result_view_check
+    unit/app_result_view_check.c
+    app.result_view
+    nk_app_analysis
+)
+
+nk_add_core_test(
+    nk_reanalysis_check
+    unit/data/test_reanalysis.c
+    data.reanalysis
+    nk_data
+)
+
+nk_add_core_test(
+    nk_app_reanalysis_check
+    unit/app_reanalysis_check.c
+    app.reanalysis
+    nk_app_analysis
+)
+
+# Python参照実装・固定期待値・C版の分析と保存結果を比較する。
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+
+add_executable(nk_analysis_golden_check unit/analysis_golden_check.c)
+target_link_libraries(nk_analysis_golden_check PRIVATE nk_options nk_app_analysis)
+
+add_test(
+    NAME analysis.golden
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/eval/check_analysis_golden.py"
+            --runner $<TARGET_FILE:nk_analysis_golden_check>
+            --golden-dir "${CMAKE_CURRENT_SOURCE_DIR}/golden/analysis"
+            --report "${CMAKE_CURRENT_BINARY_DIR}/analysis-golden-results.json"
+)
+
+add_test(
+    NAME analysis.golden_comparator
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/eval/check_analysis_golden.py"
+            --self-test
+)
+
+set_tests_properties(analysis.golden PROPERTIES TIMEOUT 180)

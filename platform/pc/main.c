@@ -12,9 +12,11 @@
 #include <SDL3/SDL_main.h>
 #include <string.h>
 
-#define WINDOW_WIDTH   390
-#define WINDOW_HEIGHT  844
-#define KBD_QUEUE_SIZE 512
+#define WINDOW_WIDTH        390
+#define WINDOW_HEIGHT       844
+#define KBD_QUEUE_SIZE      512
+#define NK_PC_WINDOW_WIDTH  360
+#define NK_PC_WINDOW_HEIGHT 640
 
 static lv_display_t *s_disp = NULL;
 static lv_indev_t *s_mouse_indev = NULL;
@@ -191,6 +193,8 @@ int main(int argc, char *argv[]) {
     nk_data_consent_init();
 
     s_window = SDL_CreateWindow("nemunoki", WINDOW_WIDTH, WINDOW_HEIGHT, 0);
+    s_window = SDL_CreateWindow("nemunoki - Onboarding (UX-1)", NK_PC_WINDOW_WIDTH,
+                                NK_PC_WINDOW_HEIGHT, 0);
     s_renderer = SDL_CreateRenderer(s_window, NULL);
     s_texture = SDL_CreateTexture(s_renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
                                   WINDOW_WIDTH, WINDOW_HEIGHT);
@@ -270,6 +274,7 @@ int main(int argc, char *argv[]) {
     nk_ui_privacy_destroy();
     nk_ui_deinit();
     nk_theme_deinit();
+    lv_display_delete(s_disp);
     nk_ui_font_deinit();
     if (s_font_data != NULL) {
         SDL_free(s_font_data);

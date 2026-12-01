@@ -282,7 +282,8 @@ def lint_copy():
     sec = ai5.split("## 4. 文型")[1].split("## 5.")[0]
     ai2 = (ROOT / "docs/spec/ai/AI-2_data-quality.md").read_text(encoding="utf-8")
     # AI-2 は表の「画面の文言」と「次の行動」の列だけを見る（「取得失敗」は判定の名前で、画面の文ではないため）
-    q_rows = [ln.split("|") for ln in ai2.splitlines() if re.match(r"\| Q\d\d", ln)]
+    # 3 章の文言の表（5 列）だけを使う。3.1 の「決め方」の表（2 列）も Qnn で始まるので、列の数で分ける
+    q_rows = [c for c in (ln.split("|") for ln in ai2.splitlines() if re.match(r"\| Q\d\d", ln)) if len(c) >= 7]
     q_texts = [c[4] + " " + c[5] for c in q_rows]
     texts = [("AI-5", ln) for ln in sec.splitlines() if ln.strip()] + [("AI-2", t) for t in q_texts]
     for src, ln in texts:

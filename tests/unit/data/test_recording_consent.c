@@ -107,6 +107,7 @@ void setUp(void) {
 }
 
 void tearDown(void) {
+    nk_android_recording_set_saved_callback(NULL, NULL);
     TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_recording_close(&recording));
     nk_db_close();
     remove_files();
@@ -176,11 +177,57 @@ static void test_consent_read_failure_is_reported_after_saving_error_end(void) {
     TEST_ASSERT_EQUAL_INT(SQLITE_OK, sqlite3_finalize(statement));
 }
 
+static int saved_notifications;
+static int64_t notified_id;
+
+static void recording_saved(int64_t session_id, void *userdata) {
+    TEST_ASSERT_EQUAL_PTR(&saved_notifications, userdata);
+    TEST_ASSERT_EQUAL_INT(1, saw_summary);
+    ++saved_notifications;
+    notified_id = session_id;
+}
+
+static void test_saved_callback_after_verification_only_once(void) {
+    saved_notifications = 0;
+    notified_id = 0;
+    nk_android_recording_set_saved_callback(recording_saved, &saved_notifications);
+    start_and_collect();
+    TEST_ASSERT_EQUAL_INT(0, saved_notifications);
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_recording_finish(recording, NK_TEST_START_MS + 45000,
+                                                             NK_SESSION_END_USER_STOP));
+    TEST_ASSERT_EQUAL_INT(1, saved_notifications);
+    sqlite3_stmt *statement = NULL;
+    TEST_ASSERT_EQUAL_INT(SQLITE_OK,
+                          sqlite3_prepare_v2(nk_db_get_handle(),
+                                             "SELECT id FROM session WHERE end_ms IS NOT NULL;", -1,
+                                             &statement, NULL));
+    TEST_ASSERT_EQUAL_INT(SQLITE_ROW, sqlite3_step(statement));
+    TEST_ASSERT_EQUAL_INT64(notified_id, sqlite3_column_int64(statement, 0));
+    TEST_ASSERT_EQUAL_INT(SQLITE_OK, sqlite3_finalize(statement));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_recording_finish(recording, NK_TEST_START_MS + 45000,
+                                                             NK_SESSION_END_USER_STOP));
+    TEST_ASSERT_EQUAL_INT(1, saved_notifications);
+}
+
+static void test_failed_finish_does_not_notify_analysis(void) {
+    saved_notifications = 0;
+    nk_android_recording_set_saved_callback(recording_saved, &saved_notifications);
+    start_and_collect();
+    TEST_ASSERT_EQUAL_INT(
+        SQLITE_OK, sqlite3_exec(nk_db_get_handle(), "DROP TABLE consent;", NULL, NULL, NULL));
+    TEST_ASSERT_EQUAL_INT(
+        NK_ERROR_DATABASE,
+        nk_android_recording_finish(recording, NK_TEST_START_MS + 45000, NK_SESSION_END_USER_STOP));
+    TEST_ASSERT_EQUAL_INT(0, saved_notifications);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_revocation_allows_flush_and_records_its_reason);
     RUN_TEST(test_version_change_blocks_worker_before_start);
     RUN_TEST(test_normal_stop_keeps_the_user_stop_reason);
     RUN_TEST(test_consent_read_failure_is_reported_after_saving_error_end);
+    RUN_TEST(test_saved_callback_after_verification_only_once);
+    RUN_TEST(test_failed_finish_does_not_notify_analysis);
     return UNITY_END();
 }
