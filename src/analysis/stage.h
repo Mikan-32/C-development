@@ -4,6 +4,10 @@
 #include "quality.h"
 
 #define NK_ANALYSIS_STAGE_CAPACITY 1680
+/* 日の表示の帯（AI-3の7.1）は、現地時刻の15分ごとに区切る。 */
+#define NK_ANALYSIS_STAGE_BLOCK_MINUTES 15
+/* 区切りの数は、始まりが区切りの途中でも「エポック数÷30＋2」を超えない。 */
+#define NK_ANALYSIS_STAGE_BLOCK_CAPACITY (NK_ANALYSIS_STAGE_CAPACITY / 30 + 2)
 
 typedef enum nk_sleep_stage {
     NK_STAGE_UNKNOWN = 0,
@@ -27,6 +31,17 @@ typedef struct nk_analysis_stage_result {
     uint8_t stages[NK_ANALYSIS_STAGE_CAPACITY];
 } nk_analysis_stage_result;
 
+typedef struct nk_analysis_stage_block {
+    int start_idx; /* 始まりのエポック */
+    int end_idx;   /* 終わりのエポック（含まない） */
+    int stage;     /* nk_sleep_stage。品質INSUFFICIENTの夜の「眠り」はNK_STAGE_LIGHT */
+} nk_analysis_stage_block;
+
+typedef struct nk_analysis_stage_blocks {
+    size_t count;
+    nk_analysis_stage_block blocks[NK_ANALYSIS_STAGE_BLOCK_CAPACITY];
+} nk_analysis_stage_blocks;
+
 nk_analysis_stage_config nk_analysis_stage_default_config(void);
 
 /*
@@ -42,5 +57,18 @@ nk_analysis_stage_config nk_analysis_stage_default_config(void);
 nk_result nk_analysis_estimate_stages(const nk_analysis_quality_input *input,
                                       const nk_analysis_stage_config *config,
                                       nk_analysis_stage_result *out_result);
+
+/*
+ * 段階の並びを、日の表示の帯（AI-3の7.1）にまとめる。
+ * start_msは計測開始のUTCミリ秒、tz_minは計測時のUTCとの差（分）。現地時刻の0・15・30・45分で区切る。
+ * 区切りのエポックの半分以上が不明なら不明。それ以外は不明を除いて最も多い段階で、
+ * 同じ数なら覚醒→浅い→深いの順に選ぶ。品質INSUFFICIENTの夜は浅い・深いを合わせて「眠り」と数える。
+ * 同じ段階の区切りが続けば1つの区間にまとめる。stage_count=0ならcount=0。
+ * 入力は借用し、変更しない。出力は呼び出し側が所有し、解放は不要。
+ * 引数が不正ならNK_ERROR_ARGUMENT、段階の値が不正ならNK_ERROR_FORMAT。
+ * エラー時はout_blocksを変更しない。
+ */
+nk_result nk_analysis_make_stage_blocks(const nk_analysis_stage_result *stages, int64_t start_ms,
+                                        int tz_min, nk_analysis_stage_blocks *out_blocks);
 
 #endif

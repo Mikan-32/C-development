@@ -66,6 +66,8 @@ static void test_specification_example(void) {
     assert_part(NK_SCORE_PART_CONTINUITY, 22.5);
     assert_part(NK_SCORE_PART_EFFICIENCY, 15.0);
     assert_part(NK_SCORE_PART_REGULARITY, 13.75);
+    TEST_ASSERT_TRUE(result.has_focus);
+    TEST_ASSERT_EQUAL_INT(NK_SCORE_PART_LATENCY, result.focus);
 }
 
 static void test_duration_clamps_to_zero_and_full_points(void) {
@@ -196,6 +198,43 @@ static void test_quality_and_q07_control_score_visibility(void) {
     TEST_ASSERT_FALSE(result.score.has_value);
 }
 
+static void test_focus_is_lowest_rate_and_ties_follow_weight_order(void) {
+    calculate();
+    TEST_ASSERT_FALSE(result.has_focus);
+    metrics.waso_min.value = 30.0; /* 連続性0.9：すべて0.9以上なら強調しない */
+    calculate();
+    TEST_ASSERT_FALSE(result.has_focus);
+    metrics.waso_min.value = 40.0; /* 連続性0.8 */
+    calculate();
+    TEST_ASSERT_TRUE(result.has_focus);
+    TEST_ASSERT_EQUAL_INT(NK_SCORE_PART_CONTINUITY, result.focus);
+    metrics.sol_min.value = 25.0; /* 寝つき0.8：同じなら配点の大きい連続性 */
+    calculate();
+    TEST_ASSERT_EQUAL_INT(NK_SCORE_PART_CONTINUITY, result.focus);
+    metrics.tst_min.value = 384.0; /* 睡眠時間0.8：同じなら睡眠時間が先 */
+    calculate();
+    TEST_ASSERT_EQUAL_INT(NK_SCORE_PART_DURATION, result.focus);
+    metrics.sol_min.value = 40.0; /* 寝つき0.55 */
+    calculate();
+    TEST_ASSERT_EQUAL_INT(NK_SCORE_PART_LATENCY, result.focus);
+}
+
+static void test_focus_follows_score_visibility(void) {
+    metrics.sol_min.value = 40.0;
+    quality.quality = NK_ANALYSIS_QUALITY_INSUFFICIENT; /* 参考値のスコアでも強調する */
+    calculate();
+    TEST_ASSERT_TRUE(result.has_focus);
+    TEST_ASSERT_EQUAL_INT(NK_SCORE_PART_LATENCY, result.focus);
+    quality.reasons = NK_ANALYSIS_Q07;
+    calculate();
+    TEST_ASSERT_FALSE(result.has_focus);
+    quality = (nk_analysis_quality_result){.quality = NK_ANALYSIS_QUALITY_OK};
+    metrics.waso_min.has_value = 0; /* 使えた配点が70未満 */
+    calculate();
+    TEST_ASSERT_FALSE(result.score.has_value);
+    TEST_ASSERT_FALSE(result.has_focus);
+}
+
 static void test_rounding_and_zero_score(void) {
     metrics.sol_min.has_value = 0;
     metrics.tst_min.value = 352.5;
@@ -278,6 +317,8 @@ int main(void) {
     RUN_TEST(test_midnight_and_even_median);
     RUN_TEST(test_regularity_thirty_and_one_hundred_fifty_minutes);
     RUN_TEST(test_quality_and_q07_control_score_visibility);
+    RUN_TEST(test_focus_is_lowest_rate_and_ties_follow_weight_order);
+    RUN_TEST(test_focus_follows_score_visibility);
     RUN_TEST(test_rounding_and_zero_score);
     RUN_TEST(test_label_boundaries_and_excluded_fields);
     RUN_TEST(test_invalid_inputs_leave_output_unchanged);
