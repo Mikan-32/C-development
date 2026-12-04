@@ -159,6 +159,13 @@ nk_add_core_test(
     nk_alarm
 )
 
+nk_add_core_test(
+    nk_alarm_timer_check
+    unit/alarm_timer_check.c
+    alarm.timer
+    nk_alarm
+)
+
 # Python参照実装・固定期待値・C版の分析と保存結果を比較する。
 find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
 
