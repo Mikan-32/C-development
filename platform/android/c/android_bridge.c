@@ -1,5 +1,6 @@
 #include "android_bridge.h"
 
+#include "alarm_timer.h"
 #include "android_accel.h"
 
 #include <SDL3/SDL_system.h>
@@ -15,6 +16,9 @@ typedef struct nk_android_bridge_cache {
     jmethodID db_key;
     jmethodID night_start;
     jmethodID night_stop;
+    jmethodID capability;
+    jmethodID alarm_schedule;
+    jmethodID alarm_cancel;
 } nk_android_bridge_cache;
 
 static nk_android_bridge_cache bridge;
@@ -61,6 +65,21 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
     bridge.night_stop =
         (*env)->GetStaticMethodID(env, bridge.bridge_class, "nightServiceStop", "()V");
     if (bridge.night_stop == NULL) {
+        goto failed;
+    }
+
+    bridge.capability = (*env)->GetStaticMethodID(env, bridge.bridge_class, "capability", "(I)Z");
+    if (bridge.capability == NULL) {
+        goto failed;
+    }
+    bridge.alarm_schedule = (*env)->GetStaticMethodID(
+        env, bridge.bridge_class, "alarmSchedule", "(IJZILjava/lang/String;Ljava/lang/String;)I");
+    if (bridge.alarm_schedule == NULL) {
+        goto failed;
+    }
+    bridge.alarm_cancel =
+        (*env)->GetStaticMethodID(env, bridge.bridge_class, "alarmCancel", "(I)I");
+    if (bridge.alarm_cancel == NULL) {
         goto failed;
     }
 
@@ -183,7 +202,6 @@ nk_result nk_android_bridge_night_start(unsigned int flags, const char *title, c
         return NK_ERROR_IO;
     }
 
-    /* Fixed app text uses BMP UTF-8, without emoji (platform boundary rules). */
     java_title = (*env)->NewStringUTF(env, title);
     if (clear_exception(env, "notification title") || java_title == NULL) {
         goto cleanup;
@@ -232,6 +250,102 @@ nk_android_night_state nk_android_bridge_night_state(void) {
     return (nk_android_night_state)atomic_load(&night_state);
 }
 
+/* Androidの3種類の許可を読み取り、すべて取得できた場合だけ結果を返す。 */
+nk_result nk_android_bridge_alarm_permissions(nk_android_alarm_permissions *out_permissions) {
+    if (out_permissions == NULL) {
+        return NK_ERROR_ARGUMENT;
+    }
+    JNIEnv *env = current_env();
+    if (env == NULL) {
+        return NK_ERROR_IO;
+    }
+
+    nk_android_alarm_permissions permissions = {0};
+    bool *outputs[] = {&permissions.exact_alarm, &permissions.full_screen,
+                       &permissions.notifications};
+    /* NativeBridgeのCAP_EXACT_ALARM=0、CAP_FULL_SCREEN_INTENT=1、CAP_NOTIFICATIONS=2。 */
+    for (jint cap = 0; cap < 3; ++cap) {
+        jboolean allowed =
+            (*env)->CallStaticBooleanMethod(env, bridge.bridge_class, bridge.capability, cap);
+        if (clear_exception(env, "alarm capability")) {
+            return NK_ERROR_IO;
+        }
+        *outputs[cap] = allowed == JNI_TRUE;
+    }
+    *out_permissions = permissions;
+    return NK_OK;
+}
+
+/* Kotlinから受け取る結果コードを限定し、不明な値は入出力エラーとして扱う。 */
+static nk_result alarm_result(jint result) {
+    switch (result) {
+    case NK_OK:
+    case NK_ERROR_ARGUMENT:
+    case NK_ERROR_PERMISSION_REQUIRED:
+        return (nk_result)result;
+    default:
+        return NK_ERROR_IO;
+    }
+}
+
+/* Cが決めた予約時刻・スヌーズ可否・文面をKotlinの予約処理に渡す。 */
+nk_result nk_android_bridge_alarm_schedule(int id, int64_t at_utc_ms, bool snooze_allowed,
+                                           const char *title, const char *body) {
+    if (id < 1 || id > 99999 || at_utc_ms <= 0 || title == NULL || body == NULL) {
+        return NK_ERROR_ARGUMENT;
+    }
+    JNIEnv *env = current_env();
+    if (env == NULL) {
+        return NK_ERROR_IO;
+    }
+
+    nk_result result = NK_ERROR_IO;
+    jstring java_body = NULL;
+    /* JNIのNewStringUTFには、固定文面のBMP文字だけを渡す。 */
+    jstring java_title = (*env)->NewStringUTF(env, title);
+    if (clear_exception(env, "alarm title") || java_title == NULL) {
+        goto cleanup;
+    }
+    java_body = (*env)->NewStringUTF(env, body);
+    if (clear_exception(env, "alarm body") || java_body == NULL) {
+        goto cleanup;
+    }
+
+    jint accepted = (*env)->CallStaticIntMethod(
+        env, bridge.bridge_class, bridge.alarm_schedule, (jint)id, (jlong)at_utc_ms,
+        (jboolean)(snooze_allowed ? JNI_TRUE : JNI_FALSE), (jint)NK_ALARM_RING_TIMEOUT_MS,
+        java_title, java_body);
+    if (!clear_exception(env, "alarmSchedule")) {
+        result = alarm_result(accepted);
+    }
+
+cleanup:
+    if (java_body != NULL) {
+        (*env)->DeleteLocalRef(env, java_body);
+    }
+    if (java_title != NULL) {
+        (*env)->DeleteLocalRef(env, java_title);
+    }
+    return result;
+}
+
+/* 未発火の予約を取り消し、Kotlin側の失敗をCに返す。 */
+nk_result nk_android_bridge_alarm_cancel(int id) {
+    if (id < 1 || id > 99999) {
+        return NK_ERROR_ARGUMENT;
+    }
+    JNIEnv *env = current_env();
+    if (env == NULL) {
+        return NK_ERROR_IO;
+    }
+    jint result =
+        (*env)->CallStaticIntMethod(env, bridge.bridge_class, bridge.alarm_cancel, (jint)id);
+    if (clear_exception(env, "alarmCancel")) {
+        return NK_ERROR_IO;
+    }
+    return alarm_result(result);
+}
+
 nk_result nk_android_bridge_notifications_allowed(int *out_allowed) {
     JNIEnv *env;
     jmethodID method;
@@ -249,7 +363,7 @@ nk_result nk_android_bridge_notifications_allowed(int *out_allowed) {
     if (clear_exception(env, "notification capability") || method == NULL) {
         return NK_ERROR_IO;
     }
-    /* NativeBridge.CAP_NOTIFICATIONS = 2. */
+
     allowed = (*env)->CallStaticBooleanMethod(env, bridge.bridge_class, method, (jint)2);
     if (clear_exception(env, "notification capability")) {
         return NK_ERROR_IO;
@@ -290,7 +404,7 @@ Java_io_github_mikan32_nemunoki_platform_NativeBridge_nativeOnNotificationAction
     (void)bridge_class;
     (void)id;
     (void)timeout_ms;
-    /* NativeBridge.ACT_STOP_TRACKING = 2. */
+
     if (action == 2) {
         nk_result result = nk_android_bridge_night_stop();
         (void)__android_log_print(result == NK_OK ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR,
@@ -300,5 +414,3 @@ Java_io_github_mikan32_nemunoki_platform_NativeBridge_nativeOnNotificationAction
                                   "Notification action not implemented here: %d", (int)action);
     }
 }
-
-/* END NK_ANDROID_BRIDGE_C */

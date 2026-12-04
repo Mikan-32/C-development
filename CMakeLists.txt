@@ -157,6 +157,7 @@ if(ANDROID)
         nk_data
         nk_session
         nk_sensing
+        nk_alarm
         nk_options
         nk_app_analysis
         android

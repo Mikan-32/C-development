@@ -27,6 +27,12 @@ object Scheduler {
     private const val MISSED_ALARM_GRACE_MS = 10 * 60 * 1000L
     private const val REQUEST_SHOW = 1
 
+    // Cのnk_resultと同じ値。JNIの境界でも結果の意味を変えない。
+    internal const val RESULT_OK = 0
+    internal const val RESULT_ARGUMENT = -1
+    internal const val RESULT_IO = -7
+    internal const val RESULT_PERMISSION = -9
+
     data class Entry(
         val id: Int,
         val atMs: Long,
@@ -37,13 +43,106 @@ object Scheduler {
         val body: String,
     )
 
+    /** アラームは許可と保存結果を確認し、それ以外の予約は従来の方式で登録する。 */
+    @Synchronized
     fun schedule(context: Context, entry: Entry): Boolean {
+        if (entry.kind == NativeBridge.SCHED_ALARM) {
+            val alarmEntry = entry.copy(timeoutMs = if (entry.timeoutMs == 0) 600_000 else entry.timeoutMs)
+            return scheduleAlarm(context, alarmEntry) == RESULT_OK
+        }
         prefs(context).edit().putString(key(entry.id), toJson(entry)).commit()
         return register(context, entry)
     }
 
+    /** 許可を確認して予約を保存・登録する。登録失敗時は以前の予約に戻す。 */
+    @Synchronized
+    fun scheduleAlarm(context: Context, entry: Entry): Int {
+        if (entry.id !in 1..99_999 || entry.atMs <= System.currentTimeMillis() ||
+            entry.kind != NativeBridge.SCHED_ALARM ||
+            entry.flags and NativeBridge.SCHED_FLAG_SNOOZE.inv() != 0 ||
+            entry.timeoutMs !in 1..600_000)
+            return RESULT_ARGUMENT
+        if (!alarmPermissions(context))
+            return RESULT_PERMISSION
+
+        val p = prefs(context)
+        val previous = p.getString(key(entry.id), null)
+        val previousEntry = previous?.let(::fromJson)
+        if (previous != null && previousEntry == null)
+            return RESULT_IO
+        if (previousEntry != null && previousEntry.kind != NativeBridge.SCHED_ALARM)
+            return RESULT_ARGUMENT
+
+        if (!p.edit().putString(key(entry.id), toJson(entry)).commit()) {
+            restoreEntry(p, entry.id, previous)
+            return RESULT_IO
+        }
+        try {
+            if (register(context, entry))
+                return RESULT_OK
+        } catch (e: Exception) {
+            Log.w(TAG, "alarm registration failed (id=${entry.id})", e)
+        }
+
+        // 登録途中のPendingIntentを捨て、失敗した新しい予約が復元されるのを防ぐ。
+        try {
+            cancelOperation(context, entry.id)
+        } catch (e: Exception) {
+            Log.w(TAG, "alarm cleanup failed (id=${entry.id})", e)
+        }
+        val restored = restoreEntry(p, entry.id, previous)
+        if (previousEntry != null) {
+            try {
+                register(context, previousEntry)
+            } catch (e: Exception) {
+                Log.w(TAG, "previous alarm could not be registered (id=${entry.id})", e)
+            }
+        }
+        if (!restored)
+            return RESULT_IO
+        return if (alarmPermissions(context)) RESULT_IO else RESULT_PERMISSION
+    }
+
+    /** 全画面表示は予約の必須条件にせず、正確な時刻と通知の許可を確認する。 */
+    private fun alarmPermissions(context: Context): Boolean =
+        SystemSettings.capability(context, NativeBridge.CAP_EXACT_ALARM) &&
+            SystemSettings.capability(context, NativeBridge.CAP_NOTIFICATIONS)
+
+    /** 予約前の保存内容に戻す。永続化できなかった場合は呼び出し元にも失敗を返す。 */
+    private fun restoreEntry(p: SharedPreferences, id: Int, previous: String?): Boolean {
+        val editor = p.edit()
+        if (previous == null) editor.remove(key(id)) else editor.putString(key(id), previous)
+        val restored = editor.commit()
+        if (!restored)
+            Log.w(TAG, "schedule storage rollback failed (id=$id)")
+        return restored
+    }
+
+    /** 未発火のアラームだけを取り消す。別の種類の予約は変更しない。 */
+    @Synchronized
+    fun cancelAlarm(context: Context, id: Int): Int {
+        if (id !in 1..99_999)
+            return RESULT_ARGUMENT
+        val p = prefs(context)
+        val raw = p.getString(key(id), null)
+        val entry = raw?.let(::fromJson)
+        if (raw != null && entry == null)
+            return RESULT_IO
+        if (entry != null && entry.kind != NativeBridge.SCHED_ALARM)
+            return RESULT_ARGUMENT
+        cancelOperation(context, id)
+        return if (p.edit().remove(key(id)).commit()) RESULT_OK else RESULT_IO
+    }
+
+    /** 従来の汎用取り消し。保存に失敗した場合はNativeBridgeのguardに知らせる。 */
+    @Synchronized
     fun cancel(context: Context, id: Int) {
-        prefs(context).edit().remove(key(id)).commit()
+        cancelOperation(context, id)
+        check(prefs(context).edit().remove(key(id)).commit()) { "schedule removal failed" }
+    }
+
+    /** Androidに渡した予約とPendingIntentを取り消す。通知の鳴動はここでは止めない。 */
+    private fun cancelOperation(context: Context, id: Int) {
         val pending = PendingIntent.getBroadcast(
             context, id, fireIntent(context, id, -1),
             PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
@@ -54,15 +153,22 @@ object Scheduler {
         }
     }
 
-    /** 時刻が来た予約を取り出す（1 回きりなので消す）。保存されていなければ null。 */
-    fun take(context: Context, id: Int): Entry? {
+    /** 時刻・種類が一致した予約だけを1回取り出す。未来の予約は消さない。 */
+    @Synchronized
+    fun take(context: Context, id: Int, kind: Int): Entry? {
         val p = prefs(context)
-        val entry = p.getString(key(id), null)?.let(::fromJson)
-        p.edit().remove(key(id)).commit()
+        val entry = p.getString(key(id), null)?.let(::fromJson) ?: return null
+        if (entry.kind != kind || entry.atMs > System.currentTimeMillis())
+            return null
+        if (!p.edit().remove(key(id)).commit()) {
+            Log.w(TAG, "fired schedule could not be removed (id=$id)")
+            return null
+        }
         return entry
     }
 
     /** 再起動後・アプリの更新後・正確なアラームの許可が戻ったときに、保存してある予約を登録し直す。 */
+    @Synchronized
     fun restoreAll(context: Context) {
         val p = prefs(context)
         val now = System.currentTimeMillis()
@@ -71,8 +177,13 @@ object Scheduler {
             when {
                 entry == null -> p.edit().remove(k).commit()
                 entry.atMs > now -> register(context, entry)
-                entry.kind == NativeBridge.SCHED_ALARM && now - entry.atMs <= MISSED_ALARM_GRACE_MS ->
-                    register(context, entry.copy(atMs = now + 2_000))
+                entry.kind == NativeBridge.SCHED_ALARM && now - entry.atMs <= MISSED_ALARM_GRACE_MS -> {
+                    val retry = entry.copy(
+                        atMs = now + 2_000,
+                        timeoutMs = if (entry.timeoutMs == 0) 600_000 else entry.timeoutMs,
+                    )
+                    scheduleAlarm(context, retry)
+                }
                 else -> p.edit().remove(k).commit()
             }
         }

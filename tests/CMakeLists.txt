@@ -90,6 +90,7 @@ nk_add_core_test(nk_app_feedback_inputs_check unit/app_feedback_inputs_check.c a
 nk_add_core_test(nk_app_feedback_generate_check unit/app_feedback_generate_check.c app.feedback_generate nk_app_analysis)
 nk_add_core_test(nk_app_feedback_history_check unit/app_feedback_history_check.c app.feedback_history nk_app_analysis)
 nk_add_core_test(nk_app_analysis_job_check unit/app_analysis_job_check.c app.analysis_job nk_app_analysis)
+nk_add_core_test(nk_alarm_schedule_check unit/alarm_schedule_check.c alarm.schedule nk_alarm)
 
 if(TARGET SDL3::SDL3)
     nk_add_core_test(

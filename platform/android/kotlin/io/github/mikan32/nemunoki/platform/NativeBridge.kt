@@ -190,6 +190,26 @@ object NativeBridge {
         Scheduler.schedule(context(), Scheduler.Entry(id, atMs, kind, flags, timeoutMs, title, body))
     }
 
+    /** Cで決めたアラームを登録し、nk_resultと同じ値で結果を返す。 */
+    @JvmStatic
+    fun alarmSchedule(
+        id: Int,
+        atMs: Long,
+        snoozeAllowed: Boolean,
+        timeoutMs: Int,
+        title: String,
+        body: String,
+    ): Int = guard("alarmSchedule", Scheduler.RESULT_IO) {
+        val flags = if (snoozeAllowed) SCHED_FLAG_SNOOZE else 0
+        Scheduler.scheduleAlarm(context(), Scheduler.Entry(id, atMs, SCHED_ALARM, flags, timeoutMs, title, body))
+    }
+
+    /** 未発火のアラームを取り消す。許可が取り消された後でも操作できる。 */
+    @JvmStatic
+    fun alarmCancel(id: Int): Int = guard("alarmCancel", Scheduler.RESULT_IO) {
+        Scheduler.cancelAlarm(context(), id)
+    }
+
     @JvmStatic
     fun cancel(id: Int) {
         guard("cancel", Unit) { Scheduler.cancel(context(), id) }
