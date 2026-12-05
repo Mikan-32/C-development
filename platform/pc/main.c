@@ -12,11 +12,9 @@
 #include <SDL3/SDL_main.h>
 #include <string.h>
 
-#define WINDOW_WIDTH        390
-#define WINDOW_HEIGHT       844
-#define KBD_QUEUE_SIZE      512
-#define NK_PC_WINDOW_WIDTH  360
-#define NK_PC_WINDOW_HEIGHT 640
+#define WINDOW_WIDTH   390
+#define WINDOW_HEIGHT  844
+#define KBD_QUEUE_SIZE 512
 
 static lv_display_t *s_disp = NULL;
 static lv_indev_t *s_mouse_indev = NULL;
@@ -193,11 +191,30 @@ int main(int argc, char *argv[]) {
     nk_data_consent_init();
 
     s_window = SDL_CreateWindow("nemunoki", WINDOW_WIDTH, WINDOW_HEIGHT, 0);
-    s_window = SDL_CreateWindow("nemunoki - Onboarding (UX-1)", NK_PC_WINDOW_WIDTH,
-                                NK_PC_WINDOW_HEIGHT, 0);
+    if (s_window == NULL) {
+        SDL_Log("SDL_CreateWindow failed: %s", SDL_GetError());
+        nk_db_close();
+        SDL_Quit();
+        return 1;
+    }
     s_renderer = SDL_CreateRenderer(s_window, NULL);
+    if (s_renderer == NULL) {
+        SDL_Log("SDL_CreateRenderer failed: %s", SDL_GetError());
+        SDL_DestroyWindow(s_window);
+        nk_db_close();
+        SDL_Quit();
+        return 1;
+    }
     s_texture = SDL_CreateTexture(s_renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
                                   WINDOW_WIDTH, WINDOW_HEIGHT);
+    if (s_texture == NULL) {
+        SDL_Log("SDL_CreateTexture failed: %s", SDL_GetError());
+        SDL_DestroyRenderer(s_renderer);
+        SDL_DestroyWindow(s_window);
+        nk_db_close();
+        SDL_Quit();
+        return 1;
+    }
 
     lv_init();
 
