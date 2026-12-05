@@ -107,6 +107,7 @@ nk_add_core_test(nk_alarm_settings_check unit/alarm_settings_check.c alarm.setti
 nk_add_core_test(nk_ui_alarm_check unit/ui/test_ui_alarm.c ui.alarm nk_ui)
 nk_add_core_test(nk_alarm_settings_data_check unit/data/test_alarm_settings.c data.alarm_settings nk_data)
 nk_add_core_test(nk_ui_alarm_storage_check unit/ui/test_ui_alarm_storage.c ui.alarm_storage nk_ui)
+nk_add_core_test(nk_alarm_next_check unit/alarm_next_check.c alarm.next nk_alarm)
 
 if(TARGET SDL3::SDL3)
     nk_add_core_test(
