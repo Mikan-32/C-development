@@ -24,10 +24,19 @@ nk_result nk_android_bridge_night_stop(void);
 nk_result nk_android_bridge_night_stop_now(void);
 nk_android_night_state nk_android_bridge_night_state(void);
 nk_result nk_android_bridge_notifications_allowed(int *out_allowed);
+nk_result nk_android_bridge_capability(int cap, int *out_allowed);
+nk_result nk_android_bridge_open_settings(int page);
+nk_result nk_android_bridge_post_notice(int kind, int id, const char *title, const char *body);
 
-/* カーテン開閉予約の登録・取り消し（JNI 経由で NativeBridge.schedule / cancel を呼ぶ） */
+/* 予約（アラーム・カーテン開閉）の登録・取り消し（JNI 経由で NativeBridge.schedule / cancel
+ * を呼ぶ） */
+nk_result nk_android_bridge_schedule(int schedule_id, int64_t at_ms, int kind, int flags,
+                                     int timeout_ms, const char *title, const char *body);
 nk_result nk_android_bridge_schedule_curtain(int schedule_id, int64_t at_ms, int kind,
                                              int timeout_ms, const char *title, const char *body);
 nk_result nk_android_bridge_cancel_curtain(int schedule_id);
+
+/* 自動モードのプラットフォーム層フックを初期化する */
+void nk_android_bridge_init_automode(void);
 
 #endif /* NK_ANDROID_BRIDGE_H */

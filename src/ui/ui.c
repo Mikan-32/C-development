@@ -1,6 +1,8 @@
 /*
  * 画面の土台：下部タブ、画面の切り替え、画面どうしで共有する部品
  */
+#include "automode.h"
+#include "curtain.h"
 #include "nk_widgets.h"
 #include "ui_internal.h"
 
@@ -52,6 +54,7 @@ static int tab_of(nk_ui_screen screen) {
     case NK_UI_SETTINGS:
     case NK_UI_BEDROOM:
     case NK_UI_CURTAIN_CONNECT:
+    case NK_UI_AUTOMODE_SETUP:
         return 3;
     default:
         return 1;
@@ -70,8 +73,9 @@ static void update_tabs(void) {
 
 void nk_ui_open(nk_ui_screen screen) {
     static void (*const k_build[NK_UI_SCREEN_COUNT])(lv_obj_t *) = {
-        nk_build_home,  nk_build_record_day, nk_build_record_week, nk_build_record_detail,
-        nk_build_night, nk_build_settings,   nk_build_bedroom,     nk_build_curtain_connect,
+        nk_build_home,          nk_build_record_day,      nk_build_record_week,
+        nk_build_record_detail, nk_build_night,           nk_build_settings,
+        nk_build_bedroom,       nk_build_curtain_connect, nk_build_automode_setup,
     };
     if ((int)screen < 0 || (int)screen >= (int)NK_UI_SCREEN_COUNT || s_ui.page == NULL) {
         return;
@@ -97,7 +101,7 @@ bool nk_ui_back(void) {
         nk_ui_open(NK_UI_RECORD_DAY);
         return true;
     }
-    if (s_ui.current == NK_UI_CURTAIN_CONNECT) {
+    if (s_ui.current == NK_UI_CURTAIN_CONNECT || s_ui.current == NK_UI_AUTOMODE_SETUP) {
         nk_ui_open(NK_UI_BEDROOM);
         return true;
     }
@@ -188,6 +192,8 @@ void nk_ui_deinit(void) {
     if (s_ui.page != NULL) {
         lv_obj_clean(lv_screen_active());
     }
+    nk_automode_deinit();
+    nk_curtain_deinit();
     memset(&s_ui, 0, sizeof(s_ui));
 }
 
