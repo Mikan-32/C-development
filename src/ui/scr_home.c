@@ -2,6 +2,8 @@
  * HM-01 ホーム（UX-3 改良版の図）
  * 上から、結果、助言、今夜の準備、操作の順に置く
  */
+#include "automode.h"
+#include "curtain.h"
 #include "nk_widgets.h"
 #include "ui_internal.h"
 
@@ -35,12 +37,30 @@ static void on_banner_dismiss_clicked(lv_event_t *e) {
 
 static void on_curtain_open_clicked(lv_event_t *e) {
     (void)e;
+    (void)nk_curtain_init();
+    (void)nk_automode_init();
+    nk_curtain_snapshot csnap;
+    nk_curtain_get_snapshot(&csnap);
+    if (csnap.conn_state == NK_CURTAIN_CONN_CONNECTED) {
+        (void)nk_curtain_open_async();
+    } else {
+        nk_automode_on_manual_curtain_action(false, 100);
+    }
     nk_ui_store_operate_curtain(true);
     nk_ui_open(NK_UI_HOME);
 }
 
 static void on_curtain_close_clicked(lv_event_t *e) {
     (void)e;
+    (void)nk_curtain_init();
+    (void)nk_automode_init();
+    nk_curtain_snapshot csnap;
+    nk_curtain_get_snapshot(&csnap);
+    if (csnap.conn_state == NK_CURTAIN_CONN_CONNECTED) {
+        (void)nk_curtain_close_async();
+    } else {
+        nk_automode_on_manual_curtain_action(true, 0);
+    }
     nk_ui_store_operate_curtain(false);
     nk_ui_open(NK_UI_HOME);
 }

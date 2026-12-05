@@ -72,12 +72,27 @@ typedef struct nk_curtain_snapshot {
 /* OS 側の予約アラーム（Android AlarmManager 等）へ同期するためのコールバック */
 typedef void (*nk_curtain_platform_schedule_fn)(const nk_curtain_schedule *sched);
 
+/* 手動操作が行われたときに上位（automode 等）へ通知するコールバック */
+typedef void (*nk_curtain_manual_action_fn)(nk_curtain_api_command cmd, int target_open_pct);
+
+/* 接続状態が変化したときに上位へ通知するコールバック */
+typedef void (*nk_curtain_conn_change_fn)(nk_curtain_conn_state conn_state);
+
 /* 初期化・終了（DB が開いていれば保存済みの認証情報・端末・予約を復元する） */
 nk_result nk_curtain_init(void);
 void nk_curtain_deinit(void);
 
-/* プラットフォーム予約同期コールバックの登録 */
+/* プラットフォーム予約同期・手動操作・接続状態コールバックの登録 */
 void nk_curtain_set_platform_scheduler(nk_curtain_platform_schedule_fn fn);
+void nk_curtain_set_manual_action_callback(nk_curtain_manual_action_fn fn);
+void nk_curtain_set_conn_change_callback(nk_curtain_conn_change_fn fn);
+
+/* 自動モード有効中は手動予約の同期・実行を抑止する */
+void nk_curtain_set_manual_schedule_suppressed(bool suppressed);
+bool nk_curtain_is_manual_schedule_suppressed(void);
+
+/* 実行中の自動ポーリングを取り消す（手動優先・停止用） */
+void nk_curtain_cancel_auto(void);
 
 /* タイミング設定（既定: ポーリング間隔 3000ms、確認上限 45000ms、自動再試行 15000ms / 60000ms） */
 void nk_curtain_set_timing_ms(int poll_interval_ms, int confirm_timeout_ms, int retry1_delay_ms,
@@ -111,6 +126,16 @@ nk_result nk_curtain_test_nudge_async(void);
 /* 予約設定の保存とヘッドレス実行（15秒後・60秒後の再試行つき：TM-04 No.6） */
 nk_result nk_curtain_set_schedule(const nk_curtain_schedule *sched);
 nk_result nk_curtain_execute_scheduled(bool open_action, bool is_weekday);
+
+/* 自動モード用の 1 回実行（静音全開 / 全閉。キャンセル可能、状態・APIエラーを返す） */
+nk_result nk_curtain_open_quiet_once(const char *log_prefix, nk_curtain_op_state *out_op_state,
+                                     nk_curtain_api_error *out_api_err);
+nk_result nk_curtain_close_auto_once(const char *log_prefix, nk_curtain_op_state *out_op_state,
+                                     nk_curtain_api_error *out_api_err);
+
+/* 直近の API エラー種別と動作ログ追記 */
+nk_curtain_api_error nk_curtain_last_api_error(void);
+void nk_curtain_append_log(const char *message, bool is_error);
 
 /* Android Scheduler.kt のスケジュール種別定数 */
 #define NK_CURTAIN_SCHED_ID_OPEN  101

@@ -5,6 +5,7 @@
 #include "android_bridge.h"
 #include "android_consent.h"
 #include "android_recording.h"
+#include "automode.h"
 #include "data_consent.h"
 #include "data_feedback.h"
 #include "result_view.h"
@@ -224,6 +225,8 @@ static nk_result request_start(nk_data *data) {
         nk_android_bridge_night_start(0, "ねむのき", "加速度の計測と暗号化保存中（マイクなし）");
     if (result == NK_OK) {
         start_requested = true;
+        /* ADR-0009 動作 3: 「おやすみ」で計測を始めたら、自動モード中はカーテンを閉める */
+        (void)nk_automode_on_sleep_start_async();
     } else {
         nk_android_accel_request_stop();
     }
@@ -576,6 +579,10 @@ nk_result nk_android_night_ui_event(nk_data *data, SDL_Renderer *renderer, const
         }
     } else if (contains(&stop_button, event.button.x, event.button.y)) {
         result = nk_android_bridge_night_stop();
+        if (result == NK_OK) {
+            /* ADR-0009 動作 4: アラームより前に「起きた」を押したら、その時点でカーテンを開ける */
+            (void)nk_automode_on_wake_up_async();
+        }
         action_status = result == NK_OK ? "Stop requested" : "Stop failed; check log";
     } else if (contains(&privacy_button, event.button.x, event.button.y)) {
         result = privacy_action(data, renderer);
