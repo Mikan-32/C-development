@@ -89,5 +89,6 @@ void nk_build_night(lv_obj_t *page) {
   nk_ui_alarm_build_card(page);
 
   /* 主ボタン */
-  nk_button(page, "計測をはじめる", true);
+  lv_obj_t *start = nk_button(page, "計測をはじめる", true);
+  nk_bind_measurement_action(start);
 }

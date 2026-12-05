@@ -3,28 +3,47 @@
 #include "android_accel.h"
 #include "android_bridge.h"
 #include "android_consent.h"
+#include "android_lvgl.h"
 #include "android_night.h"
 #include "android_saved_report.h"
 #include "data.h"
 #include "data_consent.h"
 #include "data_recovery.h"
 #include "nk_db.h"
+#include "nk_ui_store.h"
+#include "ui.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <android/log.h>
 #include <jni.h>
-#include <sqlcipher/sqlite3.h>
-#include <stdbool.h>
-#include <stdio.h>
-#include <string.h>
-#include <time.h>
 
 #define NK_LOG_TAG "NkAndroid"
 
 static nk_data_recovery_report startup_recovery;
+static const SDL_FRect application_return_button = {20.0f, 8.0f, 320.0f, 24.0f};
 
-/* Diagnostic launch bypasses schema creation, recovery, consent writes, and measurement. */
+/* 確認画面の戻るボタンが押されたか、同じ論理座標へ変換して調べる。 */
+static bool application_return_clicked(SDL_Renderer *renderer, const SDL_Event *input) {
+    if (input->type != SDL_EVENT_MOUSE_BUTTON_UP || input->button.button != SDL_BUTTON_LEFT)
+        return false;
+    SDL_Event event = *input;
+    if (!SDL_ConvertEventToRenderCoordinates(renderer, &event))
+        return false;
+    return event.button.x >= application_return_button.x &&
+           event.button.x < application_return_button.x + application_return_button.w &&
+           event.button.y >= application_return_button.y &&
+           event.button.y < application_return_button.y + application_return_button.h;
+}
+
+/* 計測・結果の確認画面に、通常の共有UIへ戻るボタンを描く。 */
+static bool draw_application_return(SDL_Renderer *renderer) {
+    return SDL_SetRenderDrawColor(renderer, 45, 80, 120, 255) &&
+           SDL_RenderFillRect(renderer, &application_return_button) &&
+           SDL_SetRenderDrawColor(renderer, 235, 240, 245, 255) &&
+           SDL_RenderDebugText(renderer, 32.0f, 16.0f, "Back to app");
+}
+
 static int show_saved_report(void) {
     unsigned char key[NK_ANDROID_DB_KEY_SIZE] = {0};
     char *directory = SDL_GetPrefPath("Mikan-32", "Nemunoki");
@@ -82,7 +101,6 @@ static bool read_cipher_version(char *buffer, size_t buffer_size) {
     return success;
 }
 
-/* The caller owns any returned database, including on schema/read failure. */
 static nk_result open_application_database(nk_data **out_data, int *out_has_consent) {
     unsigned char key[NK_ANDROID_DB_KEY_SIZE] = {0};
     char *directory = NULL;
@@ -119,7 +137,7 @@ static nk_result open_application_database(nk_data **out_data, int *out_has_cons
     if (result != NK_OK) {
         goto cleanup;
     }
-    /* A live worker must never be mistaken for a process that died. */
+
     if (!nk_android_accel_is_active()) {
         SDL_Time now;
         if (!SDL_GetCurrentTime(&now) || now < 0) {
@@ -196,6 +214,8 @@ static bool draw_recovery_status(SDL_Renderer *renderer) {
 int main(int argc, char *argv[]) {
     SDL_Window *window = NULL;
     SDL_Renderer *renderer = NULL;
+    nk_android_lvgl *application_ui = NULL;
+    bool show_application = false;
     nk_data *database = NULL;
     char cipher_version[96];
     const char *database_status;
@@ -215,6 +235,8 @@ int main(int argc, char *argv[]) {
     (void)__android_log_print(ANDROID_LOG_INFO, NK_LOG_TAG, "%s", cipher_version);
 
     nk_android_night_ui_init();
+    /* 戻るキーはC側で処理し、設定画面を閉じたり共有UIへ戻したりする。 */
+    (void)SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
         SDL_Quit();
@@ -280,6 +302,17 @@ int main(int argc, char *argv[]) {
         }
     }
 
+    if (database_result == NK_OK) {
+        nk_result ui_result = nk_android_lvgl_create(
+            renderer, database, "fonts/NotoSansJP-Regular.ttf", &application_ui);
+        if (ui_result == NK_OK)
+            show_application = true;
+        else {
+            SDL_Log("Shared UI initialization failed: %d (%s)", (int)ui_result, SDL_GetError());
+            exit_code = 1;
+        }
+    }
+
     bool drawing_enabled = true;
     while (running) {
         nk_result analysis_update = nk_android_night_ui_update();
@@ -292,18 +325,59 @@ int main(int argc, char *argv[]) {
             if (event.type == SDL_EVENT_QUIT) {
                 running = false;
             }
-            if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
-                running = false;
+            if (event.type == SDL_EVENT_KEY_DOWN &&
+                (event.key.key == SDLK_ESCAPE || event.key.key == SDLK_AC_BACK)) {
+                if (application_ui != NULL && !show_application) {
+                    nk_ui_store_init();
+                    nk_ui_open(nk_ui_current());
+                    if (nk_android_lvgl_activate(application_ui) == NK_OK)
+                        show_application = true;
+                    else {
+                        exit_code = 1;
+                        running = false;
+                    }
+                } else if (show_application) {
+                    /* 計測中は、戻るキーだけで計測を終了させない。 */
+                    if (!nk_ui_back() && !nk_android_accel_is_active())
+                        running = false;
+                } else
+                    running = false;
+                if (!running)
+                    break;
+                continue;
             }
             if (!running) {
                 break;
             }
             if (event.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
                 drawing_enabled = false;
+                nk_android_lvgl_reset_input(application_ui);
             } else if (event.type == SDL_EVENT_DID_ENTER_FOREGROUND) {
                 drawing_enabled = true;
+                if (show_application && nk_android_lvgl_activate(application_ui) != NK_OK) {
+                    exit_code = 1;
+                    running = false;
+                    break;
+                }
             }
             if (drawing_enabled) {
+                if (show_application) {
+                    nk_result input_result = nk_android_lvgl_event(application_ui, &event);
+                    if (input_result != NK_OK)
+                        SDL_Log("Shared UI input failed: %d", (int)input_result);
+                    continue;
+                }
+                if (application_ui != NULL && application_return_clicked(renderer, &event)) {
+                    nk_ui_store_init();
+                    nk_ui_open(nk_ui_current());
+                    if (nk_android_lvgl_activate(application_ui) == NK_OK)
+                        show_application = true;
+                    else {
+                        exit_code = 1;
+                        running = false;
+                    }
+                    continue;
+                }
                 /* 操作失敗でもアプリ全体を終了せず、再操作できるよう戻り値は使わない。 */
                 (void)nk_android_night_ui_event(database_result == NK_OK ? database : NULL,
                                                 renderer, &event);
@@ -327,9 +401,30 @@ int main(int argc, char *argv[]) {
             SDL_Delay(100);
             continue;
         }
+        if (show_application) {
+            if (nk_android_lvgl_draw(application_ui) != NK_OK) {
+                SDL_Log("Shared UI rendering failed: %s", SDL_GetError());
+                exit_code = 1;
+                break;
+            }
+            if (nk_android_lvgl_take_check_request(application_ui)) {
+                nk_android_lvgl_reset_input(application_ui);
+                if (!SDL_SetRenderLogicalPresentation(renderer, 360, 640,
+                                                      SDL_LOGICAL_PRESENTATION_LETTERBOX)) {
+                    exit_code = 1;
+                    break;
+                }
+                show_application = false;
+            }
+            SDL_Delay(16);
+            continue;
+        }
         if (!SDL_SetRenderDrawColor(renderer, 20, 25, 35, 255) || !SDL_RenderClear(renderer) ||
             !SDL_SetRenderDrawColor(renderer, 235, 240, 245, 255) ||
             !SDL_RenderDebugText(renderer, 20.0f, 40.0f, "Nemunoki - Android startup check") ||
+            (application_ui != NULL && !draw_application_return(renderer)) ||
+            (application_ui == NULL && database_result == NK_OK &&
+             !SDL_RenderDebugText(renderer, 20.0f, 16.0f, "Shared UI: initialization failed")) ||
             !SDL_RenderDebugText(renderer, 20.0f, 80.0f, cipher_version) ||
             !SDL_RenderDebugText(renderer, 20.0f, 120.0f, database_status) ||
             !SDL_RenderDebugText(renderer, 20.0f, 160.0f, consent_status) ||
@@ -348,6 +443,7 @@ cleanup:
         (void)__android_log_print(ANDROID_LOG_ERROR, NK_LOG_TAG, "Night service shutdown failed");
         exit_code = 1;
     }
+    nk_android_lvgl_destroy(application_ui);
     if (renderer != NULL) {
         SDL_DestroyRenderer(renderer);
     }
@@ -374,5 +470,3 @@ JNIEXPORT void JNICALL Java_io_github_mikan32_nemunoki_platform_NativeBridge_nat
     (void)__android_log_print(ANDROID_LOG_INFO, NK_LOG_TAG, "Application launched: reason=%d id=%d",
                               (int)reason, (int)id);
 }
-
-/* END NK_ANDROID_MAIN_C */

@@ -32,12 +32,24 @@ add_executable(test_nk_db unit/data/test_nk_db.c)
 target_link_libraries(test_nk_db PRIVATE nk_data nk_unity nk_options)
 add_test(NAME data.db COMMAND test_nk_db)
 
-# Acquisition, persistence and replay tests share the same SQLCipher and Unity targets.
+# テストを作成し、必要なライブラリと接続して登録する。
 function(nk_add_core_test target source test_name)
     add_executable(${target} ${source})
     target_link_libraries(${target} PRIVATE nk_options nk_unity ${ARGN})
     add_test(NAME ${test_name} COMMAND ${target})
 endfunction()
+
+if(NK_BUILD_PC_UI)
+    # Android用の描画・入力処理を、PC上で確かめる。
+    nk_add_core_test(nk_android_lvgl_check unit/ui/test_android_lvgl.c
+        platform.android_lvgl nk_ui SDL3::SDL3)
+    target_sources(nk_android_lvgl_check PRIVATE
+        "${PROJECT_SOURCE_DIR}/platform/android/c/android_lvgl.c")
+    target_include_directories(nk_android_lvgl_check PRIVATE
+        "${PROJECT_SOURCE_DIR}/platform/android/c")
+    target_compile_definitions(nk_android_lvgl_check PRIVATE
+        NK_ANDROID_UI_TEST_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansJP-Regular.ttf")
+endif()
 nk_add_core_test(nk_sqlcipher_check unit/sqlcipher_check.c sqlcipher_check nk_data)
 nk_add_core_test(nk_data_check unit/data_check.c data_encryption nk_data)
 nk_add_core_test(nk_session_check unit/session_check.c session_consent nk_session)

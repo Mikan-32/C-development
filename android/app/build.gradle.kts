@@ -45,6 +45,7 @@ android {
         getByName("main") {
             kotlin.directories += "../../platform/android/kotlin"
             res.srcDir("../../platform/android/res")
+            assets.srcDir("../../assets")
 
             manifest.srcFile(
                 "../../platform/android/AndroidManifest.xml"

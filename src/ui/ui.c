@@ -23,6 +23,39 @@ static struct {
   nk_ui_screen current;
 } s_ui;
 
+static nk_ui_platform_actions s_platform_actions;
+
+/* OS側の処理へ進む入口を登録する。画面自体は共有UIのままにする。 */
+void nk_ui_set_platform_actions(const nk_ui_platform_actions *actions) {
+  s_platform_actions = actions != NULL ? *actions : (nk_ui_platform_actions){0};
+}
+
+/* 主ボタンが押されたら、登録されたアプリ側の操作を呼び出す。 */
+static void on_measurement_action_clicked(lv_event_t *event) {
+  (void)event;
+  if (s_platform_actions.open_measurement != NULL)
+    s_platform_actions.open_measurement(s_platform_actions.userdata);
+}
+
+/* 操作が登録されている場合だけ、主ボタンの文面と動作を接続する。 */
+void nk_bind_measurement_action(lv_obj_t *button) {
+  if (s_platform_actions.open_measurement == NULL)
+    return;
+  if (s_platform_actions.measurement_label != NULL)
+    lv_label_set_text(lv_obj_get_child(button, 0),
+                      s_platform_actions.measurement_label);
+  lv_obj_add_event_cb(button, on_measurement_action_clicked, LV_EVENT_CLICKED,
+                      NULL);
+}
+
+/* アプリ側のデータ管理があれば、共有画面の試作処理より先にそちらへ渡す。 */
+bool nk_dispatch_data_action(void) {
+  if (s_platform_actions.open_data == NULL)
+    return false;
+  s_platform_actions.open_data(s_platform_actions.userdata);
+  return true;
+}
+
 /* 寝床に入った 23:20 から順に。合計 7 時間 32 分（覚醒 54 分、深い眠り 72 分）
  */
 const nk_segment nk_demo_segments[] = {
@@ -165,10 +198,10 @@ static void build_tabbar(lv_obj_t *root) {
 }
 
 void nk_ui_init(void) {
+  nk_ui_set_platform_actions(NULL);
   nk_ui_alarm_reset_settings();
   memset(&s_ui, 0, sizeof(s_ui));
   lv_obj_t *root = lv_screen_active();
-  lv_obj_remove_style_all(root);
   lv_obj_set_style_bg_color(root, NK_BG, 0);
   lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
   lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
@@ -191,6 +224,8 @@ void nk_ui_init(void) {
 }
 
 void nk_ui_deinit(void) {
+  nk_modal_close();
+  nk_ui_set_platform_actions(NULL);
   nk_ui_alarm_detach_database();
   if (s_ui.page != NULL) {
     lv_obj_clean(lv_screen_active());

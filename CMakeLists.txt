@@ -74,10 +74,12 @@ if(NOT ANDROID AND NK_BUILD_PC_UI)
         if(NOT X11_FOUND AND NOT NK_WAYLAND_FOUND)
             message(STATUS "X11 と Wayland が見つからないため、SDL をウィンドウなしでビルドします")
             set(SDL_UNIX_CONSOLE_BUILD ON)
-        endif()
+endif()
     endif()
     add_subdirectory(third_party/SDL EXCLUDE_FROM_ALL SYSTEM)
+endif()
 
+if(ANDROID OR NK_BUILD_PC_UI)
     # LVGL：third_party/lvgl/src の C ファイルを直接ビルドする。
     # 同梱の CMake は C++・アセンブラ・ThorVG も有効にするため使わない。設定は src/ui/lv_conf.h
     file(GLOB_RECURSE NK_LVGL_SOURCES CONFIGURE_DEPENDS
@@ -117,8 +119,10 @@ add_subdirectory(src/feedback)
 add_subdirectory(src/sensing)
 add_subdirectory(src/session)
 add_subdirectory(src/alarm)
-if(NOT ANDROID AND NK_BUILD_PC_UI)
+if(ANDROID OR NK_BUILD_PC_UI)
     add_subdirectory(src/ui)
+endif()
+if(NOT ANDROID AND NK_BUILD_PC_UI)
     add_subdirectory(src/app)
     # 初回起動の同意と権限の画面（UX-1・Issue #28）を、単独で動かして確かめる PC 版
 endif()
@@ -142,6 +146,7 @@ if(ANDROID)
 
     add_library(main SHARED
         platform/android/c/android_main.c
+        platform/android/c/android_lvgl.c
         platform/android/c/android_bridge.c
         platform/android/c/android_consent.c
         platform/android/c/android_night.c
@@ -155,6 +160,7 @@ if(ANDROID)
     target_link_libraries(main PRIVATE
         SDL3::SDL3
         nk_data
+        nk_ui
         nk_session
         nk_sensing
         nk_alarm

@@ -380,6 +380,8 @@ static void on_delete_all_records_clicked(lv_event_t *e) {
 }
 
 void nk_open_privacy_modal(void) {
+  if (nk_dispatch_data_action())
+    return;
   lv_obj_t *panel = create_modal_sheet("データとプライバシー（ST-02）");
   nk_wrap_text(
       panel,
