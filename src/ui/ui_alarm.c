@@ -1,5 +1,6 @@
 #include "ui_alarm.h"
 
+#include "data_alarm_settings.h"
 #include "nk_widgets.h"
 #include "ui_internal.h"
 
@@ -8,6 +9,7 @@
 
 static nk_alarm_settings s_settings;
 static bool s_initialized;
+static nk_data *s_database;
 
 static struct {
   lv_obj_t *root;
@@ -23,6 +25,7 @@ static struct {
   lv_obj_t *minute[2];
   lv_obj_t *snooze_min;
   lv_obj_t *max_count;
+  lv_obj_t *error;
 } s_dialog;
 
 /* 初めて設定を使うときに、共通の初期値を読み込む。 */
@@ -62,6 +65,24 @@ void nk_ui_alarm_reset_settings(void) {
   refresh_card();
 }
 
+/* 保存済み設定を読み終えてから、DBの参照と画面上の設定をまとめて切り替える。 */
+nk_result nk_ui_alarm_attach_database(nk_data *data) {
+  if (data == NULL)
+    return NK_ERROR_ARGUMENT;
+  nk_alarm_settings loaded;
+  nk_result result = nk_data_alarm_settings_load(data, &loaded);
+  if (result != NK_OK)
+    return result;
+  s_database = data;
+  s_settings = loaded;
+  s_initialized = true;
+  refresh_card();
+  return NK_OK;
+}
+
+/* 所有者がDBを閉じる前に、借りていた参照を捨てる。 */
+void nk_ui_alarm_detach_database(void) { s_database = NULL; }
+
 /* 現在の設定を値としてコピーして返す。 */
 nk_alarm_settings nk_ui_alarm_get_settings(void) {
   ensure_settings();
@@ -71,6 +92,9 @@ nk_alarm_settings nk_ui_alarm_get_settings(void) {
 /* 入力を確認してから設定全体を反映し、表示中の要約も更新する。 */
 bool nk_ui_alarm_set_settings(const nk_alarm_settings *settings) {
   if (!nk_alarm_settings_valid(settings))
+    return false;
+  if (s_database != NULL &&
+      nk_data_alarm_settings_save(s_database, settings) != NK_OK)
     return false;
   s_settings = *settings;
   s_initialized = true;
@@ -132,6 +156,12 @@ static void on_apply_clicked(lv_event_t *event) {
   draft.max_count = (int)lv_dropdown_get_selected(s_dialog.max_count);
   if (nk_ui_alarm_set_settings(&draft))
     nk_modal_close();
+  else {
+    lv_label_set_text(s_dialog.error,
+                      "設定を保存できませんでした。もう一度お試しください。");
+    lv_obj_set_hidden(s_dialog.error, false);
+    lv_obj_scroll_to_view(s_dialog.error, LV_ANIM_OFF);
+  }
 }
 
 /* 時は00～23、分は00～59から選ぶローラーを作る。 */
@@ -211,6 +241,8 @@ static void on_open_clicked(lv_event_t *event) {
   lv_obj_set_height(panel, LV_PCT(94));
   lv_obj_set_scrollable(panel, true);
   lv_obj_set_scroll_dir(panel, LV_DIR_VER);
+  s_dialog.error = nk_wrap_text(panel, "", NK_FS_SMALL, false, NK_WARN);
+  lv_obj_set_hidden(s_dialog.error, true);
   build_day_controls(panel, 0, "平日", &s_settings.weekday);
   build_day_controls(panel, 1, "休日", &s_settings.weekend);
   s_dialog.snooze_min =

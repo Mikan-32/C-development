@@ -4,6 +4,7 @@
 #include "nk_theme.h"
 #include "ui.h"
 #include "ui_agreement.h"
+#include "ui_alarm.h"
 #include "ui_font.h"
 #include "ui_permissions.h"
 #include "ui_privacy_settings.h"
@@ -23,6 +24,7 @@ static SDL_Texture *s_texture = NULL;
 static void *s_font_data = NULL;
 static size_t s_font_size = 0;
 static bool s_running = true;
+static int s_exit_code;
 
 static void goto_permissions(void);
 static void goto_main_ui(void);
@@ -44,13 +46,24 @@ static void request_sdl3_permissions(void) {
     nk_ui_permissions_set_notification_status(NK_PERM_STATUS_GRANTED);
 }
 
+/* 既存UIを初期化したあと、暗号化DBからアラーム設定を読み込む。 */
+static void start_main_ui(void) {
+    nk_ui_init();
+    nk_result result = nk_ui_alarm_attach_database(nk_db_get_data());
+    if (result != NK_OK) {
+        SDL_Log("Could not load alarm settings: %d", (int)result);
+        s_exit_code = 1;
+        s_running = false;
+    }
+}
+
 // 次のイベントループ周回で安全に権限画面を破棄してホーム画面（HM-01）を開く
 static void switch_to_main_ui_async(void *unused) {
     (void)unused;
     lv_obj_t *main_scr = lv_obj_create(NULL);
     lv_screen_load(main_scr);
     nk_ui_permissions_destroy();
-    nk_ui_init();
+    start_main_ui();
 }
 
 static void goto_main_ui(void) {
@@ -143,7 +156,7 @@ int main(int argc, char *argv[]) {
         bool is_reagree = nk_data_consent_is_agreed();
         nk_ui_agreement_create(goto_permissions, is_reagree);
     } else {
-        nk_ui_init();
+        start_main_ui();
     }
 
     uint64_t last_tick = SDL_GetTicks();
@@ -189,5 +202,5 @@ int main(int argc, char *argv[]) {
     SDL_DestroyWindow(s_window);
     SDL_Quit();
 
-    return 0;
+    return s_exit_code;
 }

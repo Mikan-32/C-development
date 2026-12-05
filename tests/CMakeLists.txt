@@ -93,6 +93,8 @@ nk_add_core_test(nk_app_analysis_job_check unit/app_analysis_job_check.c app.ana
 nk_add_core_test(nk_alarm_schedule_check unit/alarm_schedule_check.c alarm.schedule nk_alarm)
 nk_add_core_test(nk_alarm_settings_check unit/alarm_settings_check.c alarm.settings nk_alarm)
 nk_add_core_test(nk_ui_alarm_check unit/ui/test_ui_alarm.c ui.alarm nk_ui)
+nk_add_core_test(nk_alarm_settings_data_check unit/data/test_alarm_settings.c data.alarm_settings nk_data)
+nk_add_core_test(nk_ui_alarm_storage_check unit/ui/test_ui_alarm_storage.c ui.alarm_storage nk_ui)
 
 if(TARGET SDL3::SDL3)
     nk_add_core_test(

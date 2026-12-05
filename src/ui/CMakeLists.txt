@@ -19,4 +19,4 @@ add_library(nk_ui STATIC
     nk_widgets.h
 )
 target_include_directories(nk_ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(nk_ui PUBLIC lvgl nk_alarm PRIVATE nk_data nk_options)
+target_link_libraries(nk_ui PUBLIC lvgl nk_alarm nk_data PRIVATE nk_options)

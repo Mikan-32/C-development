@@ -191,6 +191,7 @@ void nk_ui_init(void) {
 }
 
 void nk_ui_deinit(void) {
+  nk_ui_alarm_detach_database();
   if (s_ui.page != NULL) {
     lv_obj_clean(lv_screen_active());
   }
