@@ -12,8 +12,6 @@
 #include <SDL3/SDL_main.h>
 #include <string.h>
 
-#define WINDOW_WIDTH        390
-#define WINDOW_HEIGHT       844
 #define NK_PC_WINDOW_WIDTH  360
 #define NK_PC_WINDOW_HEIGHT 640
 
@@ -105,9 +103,8 @@ int main(int argc, char *argv[]) {
     }
     nk_data_consent_init();
 
-    s_window = SDL_CreateWindow("nemunoki", WINDOW_WIDTH, WINDOW_HEIGHT, 0);
-    s_window = SDL_CreateWindow("nemunoki - Onboarding (UX-1)", NK_PC_WINDOW_WIDTH,
-                                NK_PC_WINDOW_HEIGHT, 0);
+    /* 描画に使うウィンドウは1つだけ作る。 */
+    s_window = SDL_CreateWindow("nemunoki", NK_PC_WINDOW_WIDTH, NK_PC_WINDOW_HEIGHT, 0);
     s_renderer = SDL_CreateRenderer(s_window, NULL);
     s_texture = SDL_CreateTexture(s_renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
                                   NK_PC_WINDOW_WIDTH, NK_PC_WINDOW_HEIGHT);
