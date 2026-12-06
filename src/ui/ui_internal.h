@@ -60,11 +60,15 @@ lv_obj_t *nk_pill(lv_obj_t *parent, const char *text, lv_color_t color, bool dot
 lv_obj_t *nk_chip(lv_obj_t *parent, const char *text, bool selected);
 lv_obj_t *nk_stat(lv_obj_t *parent, const char *caption, const char *value, bool center);
 lv_obj_t *nk_ring(lv_obj_t *parent, int32_t size, int32_t score);
+lv_obj_t *nk_ring_styled(lv_obj_t *parent, int32_t size, int32_t score, bool reference_only);
 lv_obj_t *nk_switch(lv_obj_t *parent, bool on);
 lv_obj_t *nk_pager(lv_obj_t *parent, const char *text);
 void nk_header(lv_obj_t *parent, const char *back, const char *title);
 void nk_record_toggle(lv_obj_t *parent, bool week);
 void nk_on_click_open(lv_obj_t *obj, nk_ui_screen screen);
+
+/* UX-7：画面上部の最優先バナー（1 つだけ）を描画する */
+void nk_ui_render_top_banner(lv_obj_t *page, nk_ui_screen screen);
 
 /* 各画面。page はスクロールする縦並びの入れ物 */
 void nk_build_home(lv_obj_t *page);
@@ -72,8 +76,11 @@ void nk_build_record_day(lv_obj_t *page);
 void nk_build_record_week(lv_obj_t *page);
 void nk_build_record_detail(lv_obj_t *page);
 void nk_build_night(lv_obj_t *page);
+void nk_build_tracking(lv_obj_t *page);
+void nk_build_alarm_settings(lv_obj_t *page);
 void nk_build_settings(lv_obj_t *page);
 void nk_build_bedroom(lv_obj_t *page);
 void nk_build_curtain_connect(lv_obj_t *page);
+void nk_build_debug(lv_obj_t *page);
 
 #endif /* NK_UI_INTERNAL_H */

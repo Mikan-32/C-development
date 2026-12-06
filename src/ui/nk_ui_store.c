@@ -1,7 +1,10 @@
 #include "nk_ui_store.h"
 
+#include "curtain.h"
+#include "data_night_result.h"
 #include "data_session.h"
 #include "nk_db.h"
+#include "quality.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -89,6 +92,8 @@ static void init_sample_records(void) {
     r0->gap_from_min = -1;
     r0->gap_to_min = -1;
     copy_str(r0->gap_reason, sizeof(r0->gap_reason), "なし");
+    r0->reasons = NK_ANALYSIS_Q01;
+    r0->end_service_killed = false;
     r0->marker_count = 4;
     r0->markers[0].minute_from_23 = 75;
     r0->markers[0].type = NK_MARKER_TURN;
@@ -186,6 +191,8 @@ static void init_sample_records(void) {
     s_records[4].gap_to_min = 340;   /* 4:40 */
     copy_str(s_records[4].gap_reason, sizeof(s_records[4].gap_reason),
              "3:10〜4:40（アプリが停止しました）");
+    s_records[4].reasons = NK_ANALYSIS_Q04 | NK_ANALYSIS_Q07;
+    s_records[4].end_service_killed = true;
     copy_str(s_records[4].bedtime, sizeof(s_records[4].bedtime), "0:15");
     copy_str(s_records[4].wake_time, sizeof(s_records[4].wake_time), "6:35");
     s_records[4].bed_min_from_21 = 195;
@@ -242,18 +249,54 @@ static void load_records_from_db(void) {
 
         if (rows[i].sleep_score < 0) {
             s_records[i].quality = NK_QUALITY_FAILED;
+            s_records[i].reasons = NK_ANALYSIS_Q03;
             copy_str(s_records[i].score_label, sizeof(s_records[i].score_label), "取得失敗");
             copy_str(s_records[i].score_comment, sizeof(s_records[i].score_comment),
-                     "計測データを分析できませんでした");
+                     "計測が 30 分より短かったため、分析していません");
         } else if (mins < 180) {
             s_records[i].quality = NK_QUALITY_INSUFFICIENT;
+            s_records[i].reasons = NK_ANALYSIS_Q06;
             copy_str(s_records[i].score_label, sizeof(s_records[i].score_label), "参考値");
             copy_str(s_records[i].score_comment, sizeof(s_records[i].score_comment),
-                     "計測時間が3時間未満のため参考値です");
+                     "計測できた時間が 3 時間に届かなかったため、参考値です");
         } else {
             s_records[i].quality = NK_QUALITY_OK;
+            s_records[i].reasons = 0;
             copy_str(s_records[i].score_label, sizeof(s_records[i].score_label),
                      rows[i].sleep_score >= 70 ? "良い" : "回復を優先");
+        }
+
+        nk_data *db = nk_db_get_data();
+        if (db != NULL) {
+            nk_data_night_result nr;
+            int found = 0;
+            if (nk_data_night_result_get(db, rows[i].id, &nr, &found) == NK_OK && found) {
+                s_records[i].reasons = nr.reasons;
+                if (strcmp(nr.quality, "FAILED") == 0) {
+                    s_records[i].quality = NK_QUALITY_FAILED;
+                    s_records[i].score = -1;
+                    copy_str(s_records[i].score_label, sizeof(s_records[i].score_label),
+                             "取得失敗");
+                } else if (strcmp(nr.quality, "INSUFFICIENT") == 0) {
+                    s_records[i].quality = NK_QUALITY_INSUFFICIENT;
+                    s_records[i].score = nr.score.has_value ? nr.score.value : -1;
+                    copy_str(s_records[i].score_label, sizeof(s_records[i].score_label), "参考値");
+                } else {
+                    s_records[i].quality = NK_QUALITY_OK;
+                    s_records[i].score = nr.score.has_value ? nr.score.value : rows[i].sleep_score;
+                    copy_str(s_records[i].score_label, sizeof(s_records[i].score_label),
+                             s_records[i].score >= 70 ? "良い" : "回復を優先");
+                }
+                if (nr.valid_min >= 0.0) {
+                    s_records[i].measured_min = (int32_t)(nr.valid_min + 0.5);
+                }
+                if (nr.tib_min >= 0.0) {
+                    s_records[i].tib_min = (int32_t)(nr.tib_min + 0.5);
+                }
+                if (nr.metrics[NK_NIGHT_TST].has_value) {
+                    s_records[i].sleep_min = (int32_t)(nr.metrics[NK_NIGHT_TST].value + 0.5);
+                }
+            }
         }
 
         format_jp_date_from_epoch(rows[i].ended_at, s_records[i].date_short,
@@ -400,9 +443,21 @@ bool nk_ui_store_delete_selected(void) {
 }
 
 void nk_ui_store_operate_curtain(bool open) {
-    s_banner_warn = false;
-    copy_str(s_banner_text, sizeof(s_banner_text),
-             open ? "カーテンを開けました（目標 100%）" : "カーテンを閉じました（目標 0%）");
+    /*
+     * 実際のカーテン制御へ委譲する。成功を偽装しない（PRD 5.3 / UX-5 2 章）。
+     * 未接続・失敗・未確認の結果は nk_curtain の状態スナップショットと SDL_PushEvent で伝える。
+     */
+    (void)nk_curtain_init();
+    nk_result rc = open ? nk_curtain_open_async() : nk_curtain_close_async();
+    if (rc != NK_OK && rc != NK_ERROR_ALREADY_RUNNING) {
+        s_banner_warn = true;
+        copy_str(s_banner_text, sizeof(s_banner_text),
+                 open ? "開けられませんでした：接続の設定を確かめてください"
+                      : "閉められませんでした：接続の設定を確かめてください");
+    } else {
+        s_banner_text[0] = '\0';
+        s_banner_warn = false;
+    }
 }
 
 const char *nk_ui_store_banner_text(void) {

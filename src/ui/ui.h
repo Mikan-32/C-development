@@ -13,9 +13,12 @@ typedef enum nk_ui_screen {
     NK_UI_RECORD_WEEK,     /* LG-01 睡眠記録（週） */
     NK_UI_RECORD_DETAIL,   /* LG-02 日別の詳細 */
     NK_UI_NIGHT,           /* NT-01 睡眠モード */
+    NK_UI_TRACKING,        /* NT-02 計測中 */
+    NK_UI_ALARM_SETTINGS,  /* アラームの設定（許可・曜日） */
     NK_UI_SETTINGS,        /* ST-01 設定 */
     NK_UI_BEDROOM,         /* BR-01 寝室（設定の中） */
     NK_UI_CURTAIN_CONNECT, /* BR-02 カーテンをつなぐ */
+    NK_UI_DEBUG,           /* PC デバッグ設定（ADR-0011） */
     NK_UI_SCREEN_COUNT
 } nk_ui_screen;
 
@@ -26,7 +29,13 @@ void nk_ui_deinit(void);
 void nk_ui_open(nk_ui_screen screen);
 nk_ui_screen nk_ui_current(void);
 
-/* 一つ上の画面へ戻る（日別の詳細→睡眠記録、寝室→設定、カーテン接続→寝室）。戻る先がなければ false
+/* 現在の画面を再描画する（イベント受信時など） */
+void nk_ui_refresh(void);
+
+/* SDL イベントループから呼ぶ。コンポーネントからの状態通知を受け取り画面を更新する */
+bool nk_ui_handle_sdl_event(const void *sdl_event);
+
+/* 一つ上の画面へ戻る（日別の詳細→睡眠記録、寝室→設定、カーテン接続→寝室等）。戻る先がなければ false
  */
 bool nk_ui_back(void);
 
