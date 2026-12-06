@@ -36,7 +36,7 @@ typedef struct nk_sleep_record {
     int64_t id;
     char date_short[24];    /* 例: "10月31日（土）" */
     char morning_title[32]; /* 例: "10月31日（土）の朝" */
-    char night_span[48];    /* 例: "10月30日（金）の夜 → 31日（土）の朝" */
+    char night_span[64];    /* 例: "10月30日（金）の夜 → 31日（土）の朝" */
     char weekday[8];        /* 例: "土" */
     nk_quality quality;
     int32_t score;            /* 0〜100（FAILED 時は -1） */
@@ -63,9 +63,11 @@ typedef struct nk_sleep_record {
     int32_t in_bed_from;      /* 23:00 からの開始分 */
     nk_segment segments[16];
     int segment_count;
-    int32_t gap_from_min; /* 欠損区間開始（なしなら -1） */
-    int32_t gap_to_min;   /* 欠損区間終了 */
-    char gap_reason[48];  /* 例: "なし" / "3:10〜4:40（アプリ停止）" */
+    int32_t gap_from_min;    /* 欠損区間開始（なしなら -1） */
+    int32_t gap_to_min;      /* 欠損区間終了 */
+    char gap_reason[64];     /* 例: "なし" / "3:10〜4:40（アプリが停止しました）" */
+    unsigned int reasons;    /* AI-2 理由コードのビット列（NK_ANALYSIS_Q01〜Q11） */
+    bool end_service_killed; /* SERVICE_KILLED で終了した夜か（Q04 の文言出し分け用） */
     nk_stage_marker markers[NK_UI_MAX_EVENTS];
     int marker_count;
     char short_advice[128];   /* ホーム・日表示の1〜2文 */

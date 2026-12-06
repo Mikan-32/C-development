@@ -4,6 +4,7 @@
  * 操作：クリックで押す、ホイールで上下にスクロール、Esc・Backspace で戻る
  */
 #include "lvgl.h"
+#include "nk_app_state.h"
 #include "nk_theme.h"
 #include "ui.h"
 
@@ -174,6 +175,9 @@ static void present(void) {
 }
 
 static void handle_event(SDL_Event *e, bool *running) {
+    if (nk_ui_handle_sdl_event(e)) {
+        return;
+    }
     switch (e->type) {
     case SDL_EVENT_QUIT:
         *running = false;
@@ -198,6 +202,14 @@ static void handle_event(SDL_Event *e, bool *running) {
     case SDL_EVENT_KEY_DOWN:
         if (e->key.key == SDLK_ESCAPE || e->key.key == SDLK_BACKSPACE) {
             (void)nk_ui_back();
+        } else if (e->key.key == SDLK_F12) {
+            nk_ui_open(nk_ui_current() == NK_UI_DEBUG ? NK_UI_HOME : NK_UI_DEBUG);
+        } else if (e->key.key == SDLK_F6) {
+            nk_app_state_fast_forward_ms(15 * INT64_C(60000));
+        } else if (e->key.key == SDLK_F7) {
+            nk_app_state_fast_forward_ms(60 * INT64_C(60000));
+        } else if (e->key.key == SDLK_F8) {
+            nk_app_state_reset_clock();
         }
         break;
     case SDL_EVENT_WINDOW_EXPOSED:

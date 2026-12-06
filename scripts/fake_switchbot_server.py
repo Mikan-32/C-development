@@ -9,6 +9,7 @@
   --scenario 4: 20 秒応答遅延（ネットワークタイムアウト）
   --scenario 5: 命令成功するが moving=true のまま（45 秒後に未確認）
   --scenario 6: 1回目・2回目の命令は失敗し、3回目で成功（15秒・60秒後再試行の確認）
+  --scenario 7: HTTP 429 API 1日の操作回数上限
 """
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18,8 +19,9 @@ import time
 
 
 class FakeState:
-    def __init__(self, scenario: int) -> None:
+    def __init__(self, scenario: int, move_sec: float = 6.0) -> None:
         self.scenario = scenario
+        self.move_sec = move_sec
         self.lock = threading.Lock()
         self.slide_position = 40  # SwitchBot: 0=全開, 100=全閉
         self.target_position = 40
@@ -51,6 +53,9 @@ def make_handler(state: FakeState):
             if state.scenario == 4:
                 time.sleep(20.0)
                 self.send_json(200, {"statusCode": 100, "body": {}})
+                return True
+            if state.scenario == 7:
+                self.send_json(429, {"statusCode": 429, "message": "Rate limit exceeded"})
                 return True
             return False
 
@@ -144,7 +149,7 @@ def make_handler(state: FakeState):
                         if len(parts) == 3:
                             state.target_position = max(0, min(100, int(parts[2])))
 
-                    state.moving_until = time.monotonic() + 6.0
+                    state.moving_until = time.monotonic() + state.move_sec
 
                 self.send_json(200, {"statusCode": 100, "message": "success", "body": {}})
                 return
@@ -157,12 +162,13 @@ def make_handler(state: FakeState):
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=18080)
-    parser.add_argument("--scenario", type=int, default=1, choices=[1, 2, 3, 4, 5, 6])
+    parser.add_argument("--scenario", type=int, default=1, choices=[1, 2, 3, 4, 5, 6, 7])
+    parser.add_argument("--move-sec", type=float, default=6.0)
     args = parser.parse_args()
 
-    state = FakeState(args.scenario)
+    state = FakeState(args.scenario, args.move_sec)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(state))
-    print(f"Fake SwitchBot v1.1 listening on [http://127.0.0.1](http://127.0.0.1):{args.port}/v1.1 (scenario={args.scenario})")
+    print(f"Fake SwitchBot v1.1 listening on http://127.0.0.1:{args.port}/v1.1 (scenario={args.scenario})")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -1,6 +1,7 @@
 #include "curtain.h"
 
 #include "nk_db.h"
+#include "nk_events.h"
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -101,6 +102,30 @@ static void push_log_locked(const char *message, bool is_error) {
     s_ctx.snap.logs[0].is_error = is_error;
     if (s_ctx.snap.log_count < NK_CURTAIN_MAX_LOGS) {
         s_ctx.snap.log_count++;
+    }
+}
+
+static void emit_curtain_event(nk_curtain_op_state op, nk_curtain_conn_state conn) {
+    (void)nk_events_push(NK_EVENT_CURTAIN_CHANGED, (int32_t)op, (intptr_t)conn);
+}
+
+static void format_connect_failure_msg(nk_curtain_api_error err, char *out_buf, size_t buf_size) {
+    switch (err) {
+    case NK_CURTAIN_API_ERR_AUTH:
+        copy_str(out_buf, buf_size, "トークンかシークレットが違うか、端末の時刻がずれています");
+        break;
+    case NK_CURTAIN_API_ERR_NETWORK:
+        copy_str(out_buf, buf_size,
+                 "カーテンにつながりません。ハブの電源とインターネット接続を確かめてください");
+        break;
+    case NK_CURTAIN_API_ERR_RATE_LIMIT:
+        copy_str(out_buf, buf_size, "今日の操作回数の上限に達しました");
+        break;
+    case NK_CURTAIN_API_ERR_DEVICE:
+    case NK_CURTAIN_API_ERR_PARSE:
+    default:
+        copy_str(out_buf, buf_size, "カーテンが応答しません（ハブがオフラインの可能性があります）");
+        break;
     }
 }
 
@@ -250,9 +275,13 @@ static nk_result execute_command_with_poll(nk_curtain_api_command cmd, int targe
     if (s_ctx.snap.device_id[0] == '\0' || s_ctx.token[0] == '\0') {
         s_ctx.snap.conn_state = NK_CURTAIN_CONN_DISCONNECTED;
         s_ctx.snap.op_state = NK_CURTAIN_OP_FAILED;
+        s_ctx.snap.last_api_error = NK_CURTAIN_API_ERR_AUTH;
+        s_ctx.snap.failure_unseen = true;
         copy_str(s_ctx.snap.status_message, sizeof(s_ctx.snap.status_message),
                  "カーテンが未接続です。接続設定を確認してください");
+        nk_curtain_conn_state c = s_ctx.snap.conn_state;
         SDL_UnlockMutex(s_ctx.lock);
+        emit_curtain_event(NK_CURTAIN_OP_FAILED, c);
         return NK_ERROR_PERMISSION_REQUIRED;
     }
 
@@ -261,11 +290,14 @@ static nk_result execute_command_with_poll(nk_curtain_api_command cmd, int targe
     timeout_ms = s_ctx.confirm_timeout_ms;
 
     s_ctx.snap.op_state = NK_CURTAIN_OP_PENDING;
+    s_ctx.snap.last_api_error = NK_CURTAIN_API_ERR_NONE;
     s_ctx.snap.command_accepted = false;
     s_ctx.snap.target_open_pct = clamp_pct(target_open_pct);
     copy_str(s_ctx.snap.status_message, sizeof(s_ctx.snap.status_message),
              "カーテンに伝えています");
+    nk_curtain_conn_state conn_before = s_ctx.snap.conn_state;
     SDL_UnlockMutex(s_ctx.lock);
+    emit_curtain_event(NK_CURTAIN_OP_PENDING, conn_before);
 
     /* 1. 命令送信 */
     nk_result send_rc =
@@ -277,12 +309,16 @@ static nk_result execute_command_with_poll(nk_curtain_api_command cmd, int targe
 
         SDL_LockMutex(s_ctx.lock);
         s_ctx.snap.op_state = NK_CURTAIN_OP_FAILED;
+        s_ctx.snap.last_api_error = api_err;
+        s_ctx.snap.failure_unseen = true;
         if (api_err == NK_CURTAIN_API_ERR_NETWORK || api_err == NK_CURTAIN_API_ERR_DEVICE) {
             s_ctx.snap.conn_state = NK_CURTAIN_CONN_OFFLINE;
         }
         copy_str(s_ctx.snap.status_message, sizeof(s_ctx.snap.status_message), err_msg);
         push_log_locked(err_msg, true);
+        nk_curtain_conn_state conn_fail = s_ctx.snap.conn_state;
         SDL_UnlockMutex(s_ctx.lock);
+        emit_curtain_event(NK_CURTAIN_OP_FAILED, conn_fail);
         return send_rc;
     }
 
@@ -292,6 +328,7 @@ static nk_result execute_command_with_poll(nk_curtain_api_command cmd, int targe
     s_ctx.snap.command_accepted = true;
     copy_str(s_ctx.snap.status_message, sizeof(s_ctx.snap.status_message), "動いています");
     SDL_UnlockMutex(s_ctx.lock);
+    emit_curtain_event(NK_CURTAIN_OP_PENDING, NK_CURTAIN_CONN_CONNECTED);
 
     int elapsed_ms = 0;
     while (elapsed_ms <= timeout_ms) {
@@ -307,10 +344,13 @@ static nk_result execute_command_with_poll(nk_curtain_api_command cmd, int targe
                 diff = -diff;
             }
             SDL_LockMutex(s_ctx.lock);
+            int prev_pct = s_ctx.snap.open_pct;
             s_ctx.snap.open_pct = st.open_pct;
             format_hhmm_now(s_ctx.snap.last_checked_time);
             if (!st.moving && diff <= 5) {
                 s_ctx.snap.op_state = NK_CURTAIN_OP_CONFIRMED;
+                s_ctx.snap.last_api_error = NK_CURTAIN_API_ERR_NONE;
+                s_ctx.snap.failure_unseen = false;
                 char ok_msg[128];
                 const char *done_word =
                     (target_open_pct >= 95)
@@ -325,22 +365,29 @@ static nk_result execute_command_with_poll(nk_curtain_api_command cmd, int targe
                                is_auto ? "予約で" : "手動で", done_word);
                 push_log_locked(log_msg, false);
                 SDL_UnlockMutex(s_ctx.lock);
+                emit_curtain_event(NK_CURTAIN_OP_CONFIRMED, NK_CURTAIN_CONN_CONNECTED);
                 return NK_OK;
             }
             SDL_UnlockMutex(s_ctx.lock);
+            if (prev_pct != st.open_pct) {
+                emit_curtain_event(NK_CURTAIN_OP_PENDING, NK_CURTAIN_CONN_CONNECTED);
+            }
         }
 
         elapsed_ms += poll_ms;
     }
 
-    /* 45秒以内に動いたか確認できなければ「未確認」 */
+    /* 45秒以内に動いたか確認できなければ「未確認」（決して成功扱いしない） */
     SDL_LockMutex(s_ctx.lock);
     s_ctx.snap.op_state = NK_CURTAIN_OP_UNCONFIRMED;
+    s_ctx.snap.failure_unseen = true;
     const char *unconf_msg = opening ? "開ける命令は届きましたが、動いたか確認できませんでした"
                                      : "閉める命令は届きましたが、動いたか確認できませんでした";
     copy_str(s_ctx.snap.status_message, sizeof(s_ctx.snap.status_message), unconf_msg);
     push_log_locked("命令は届きましたが、動作を確認できませんでした（未確認）", true);
+    nk_curtain_conn_state conn_unconf = s_ctx.snap.conn_state;
     SDL_UnlockMutex(s_ctx.lock);
+    emit_curtain_event(NK_CURTAIN_OP_UNCONFIRMED, conn_unconf);
     return NK_ERROR_IO;
 }
 
@@ -455,6 +502,18 @@ void nk_curtain_deinit(void) {
     if (!s_initialized) {
         return;
     }
+    for (int wait_i = 0; wait_i < 200; wait_i++) {
+        bool busy = false;
+        if (s_ctx.lock != NULL) {
+            SDL_LockMutex(s_ctx.lock);
+            busy = s_ctx.worker_busy;
+            SDL_UnlockMutex(s_ctx.lock);
+        }
+        if (!busy) {
+            break;
+        }
+        SDL_Delay(5);
+    }
     volatile unsigned char *tok = (volatile unsigned char *)s_ctx.token;
     volatile unsigned char *sec = (volatile unsigned char *)s_ctx.secret;
     for (size_t i = 0; i < sizeof(s_ctx.token); i++) {
@@ -520,8 +579,11 @@ nk_result nk_curtain_connect(const char *token, const char *secret,
     mask_tail4(s_ctx.token, s_ctx.snap.masked_token);
     mask_tail4(s_ctx.secret, s_ctx.snap.masked_secret);
     s_ctx.snap.conn_state = NK_CURTAIN_CONN_CHECKING;
+    s_ctx.snap.last_api_error = NK_CURTAIN_API_ERR_NONE;
     (void)nk_curtain_api_set_credentials(s_ctx.api, s_ctx.token, s_ctx.secret);
+    nk_curtain_op_state cur_op = s_ctx.snap.op_state;
     SDL_UnlockMutex(s_ctx.lock);
+    emit_curtain_event(cur_op, NK_CURTAIN_CONN_CHECKING);
 
     size_t count = 0;
     nk_result rc = nk_curtain_api_list_devices(s_ctx.api, out_devices, max_devices, &count);
@@ -529,19 +591,28 @@ nk_result nk_curtain_connect(const char *token, const char *secret,
     SDL_LockMutex(s_ctx.lock);
     if (rc != NK_OK) {
         nk_curtain_api_error err = nk_curtain_api_last_error(s_ctx.api);
+        s_ctx.snap.last_api_error = err;
+        s_ctx.snap.failure_unseen = true;
         s_ctx.snap.conn_state = (err == NK_CURTAIN_API_ERR_NETWORK) ? NK_CURTAIN_CONN_OFFLINE
                                                                     : NK_CURTAIN_CONN_DISCONNECTED;
-        format_api_failure_msg(err, true, s_ctx.snap.status_message,
-                               sizeof(s_ctx.snap.status_message));
+        format_connect_failure_msg(err, s_ctx.snap.status_message,
+                                   sizeof(s_ctx.snap.status_message));
+        nk_curtain_conn_state fail_conn = s_ctx.snap.conn_state;
+        nk_curtain_op_state fail_op = s_ctx.snap.op_state;
         SDL_UnlockMutex(s_ctx.lock);
+        emit_curtain_event(fail_op, fail_conn);
         return rc;
     }
 
     if (count == 0) {
         s_ctx.snap.conn_state = NK_CURTAIN_CONN_DISCONNECTED;
+        s_ctx.snap.last_api_error = NK_CURTAIN_API_ERR_DEVICE;
+        s_ctx.snap.failure_unseen = true;
         copy_str(s_ctx.snap.status_message, sizeof(s_ctx.snap.status_message),
                  "カーテンが見つかりませんでした（ハブとの連携を確認してください）");
+        nk_curtain_op_state zero_op = s_ctx.snap.op_state;
         SDL_UnlockMutex(s_ctx.lock);
+        emit_curtain_event(zero_op, NK_CURTAIN_CONN_DISCONNECTED);
         *out_count = 0;
         return NK_ERROR_FORMAT;
     }
@@ -550,10 +621,14 @@ nk_result nk_curtain_connect(const char *token, const char *secret,
     copy_str(s_ctx.snap.device_id, sizeof(s_ctx.snap.device_id), out_devices[0].device_id);
     copy_str(s_ctx.snap.device_name, sizeof(s_ctx.snap.device_name), out_devices[0].device_name);
     s_ctx.snap.conn_state = NK_CURTAIN_CONN_CONNECTED;
+    s_ctx.snap.last_api_error = NK_CURTAIN_API_ERR_NONE;
+    s_ctx.snap.failure_unseen = false;
     copy_str(s_ctx.snap.status_message, sizeof(s_ctx.snap.status_message),
              "カーテンと接続しました");
     save_to_db_locked();
+    nk_curtain_op_state ok_op = s_ctx.snap.op_state;
     SDL_UnlockMutex(s_ctx.lock);
+    emit_curtain_event(ok_op, NK_CURTAIN_CONN_CONNECTED);
 
     *out_count = count;
     (void)nk_curtain_refresh_status();
@@ -587,10 +662,13 @@ nk_result nk_curtain_disconnect(void) {
     copy_str(s_ctx.snap.masked_secret, sizeof(s_ctx.snap.masked_secret), "未設定");
     s_ctx.snap.conn_state = NK_CURTAIN_CONN_DISCONNECTED;
     s_ctx.snap.op_state = NK_CURTAIN_OP_IDLE;
+    s_ctx.snap.last_api_error = NK_CURTAIN_API_ERR_NONE;
+    s_ctx.snap.failure_unseen = false;
     s_ctx.snap.status_message[0] = '\0';
     (void)nk_curtain_api_set_credentials(s_ctx.api, "", "");
     save_to_db_locked();
     SDL_UnlockMutex(s_ctx.lock);
+    emit_curtain_event(NK_CURTAIN_OP_IDLE, NK_CURTAIN_CONN_DISCONNECTED);
     return NK_OK;
 }
 
@@ -607,6 +685,15 @@ void nk_curtain_get_snapshot(nk_curtain_snapshot *out_snapshot) {
     SDL_UnlockMutex(s_ctx.lock);
 }
 
+void nk_curtain_mark_result_seen(void) {
+    if (!s_initialized) {
+        return;
+    }
+    SDL_LockMutex(s_ctx.lock);
+    s_ctx.snap.failure_unseen = false;
+    SDL_UnlockMutex(s_ctx.lock);
+}
+
 nk_result nk_curtain_refresh_status(void) {
     if (!s_initialized) {
         return NK_ERROR_NOT_RUNNING;
@@ -619,7 +706,9 @@ nk_result nk_curtain_refresh_status(void) {
     }
     copy_str(device_id, sizeof(device_id), s_ctx.snap.device_id);
     s_ctx.snap.conn_state = NK_CURTAIN_CONN_CHECKING;
+    nk_curtain_op_state cur_op = s_ctx.snap.op_state;
     SDL_UnlockMutex(s_ctx.lock);
+    emit_curtain_event(cur_op, NK_CURTAIN_CONN_CHECKING);
 
     nk_curtain_api_status st;
     nk_result rc = nk_curtain_api_get_status(s_ctx.api, device_id, &st);
@@ -628,11 +717,35 @@ nk_result nk_curtain_refresh_status(void) {
     if (rc == NK_OK) {
         s_ctx.snap.open_pct = st.open_pct;
         s_ctx.snap.conn_state = NK_CURTAIN_CONN_CONNECTED;
+        s_ctx.snap.last_api_error = NK_CURTAIN_API_ERR_NONE;
         format_hhmm_now(s_ctx.snap.last_checked_time);
+        if (s_ctx.snap.op_state == NK_CURTAIN_OP_UNCONFIRMED && !st.moving) {
+            int diff = st.open_pct - clamp_pct(s_ctx.snap.target_open_pct);
+            if (diff < 0) {
+                diff = -diff;
+            }
+            if (diff <= 5) {
+                const char *done_word =
+                    (s_ctx.snap.target_open_pct >= 95)
+                        ? "開けました"
+                        : (s_ctx.snap.target_open_pct <= 5 ? "閉めました" : "位置を合わせました");
+                s_ctx.snap.op_state = NK_CURTAIN_OP_CONFIRMED;
+                s_ctx.snap.failure_unseen = false;
+                (void)snprintf(s_ctx.snap.status_message, sizeof(s_ctx.snap.status_message),
+                               "%s（%s 確認）", done_word, s_ctx.snap.last_checked_time);
+            }
+        }
     } else {
-        s_ctx.snap.conn_state = NK_CURTAIN_CONN_OFFLINE;
+        nk_curtain_api_error err = nk_curtain_api_last_error(s_ctx.api);
+        s_ctx.snap.last_api_error = err;
+        s_ctx.snap.failure_unseen = true;
+        s_ctx.snap.conn_state = (err == NK_CURTAIN_API_ERR_AUTH) ? NK_CURTAIN_CONN_DISCONNECTED
+                                                                 : NK_CURTAIN_CONN_OFFLINE;
     }
+    nk_curtain_op_state next_op = s_ctx.snap.op_state;
+    nk_curtain_conn_state next_conn = s_ctx.snap.conn_state;
     SDL_UnlockMutex(s_ctx.lock);
+    emit_curtain_event(next_op, next_conn);
     return rc;
 }
 

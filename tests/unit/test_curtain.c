@@ -1,6 +1,7 @@
 #include "curtain.h"
 #include "curtain_api.h"
 #include "nk_db.h"
+#include "nk_events.h"
 #include "unity.h"
 
 #include <string.h>
@@ -81,10 +82,32 @@ static void test_schedule_persistence_and_next_trigger(void) {
     TEST_ASSERT_TRUE(next_ms > now_ms);
 }
 
+static void test_curtain_disconnected_failure_emits_event_and_stays_unseen(void) {
+    nk_events_reset_for_test();
+    uint32_t before = nk_events_push_count(NK_EVENT_CURTAIN_CHANGED);
+
+    TEST_ASSERT_NOT_EQUAL(NK_OK, nk_curtain_open_sync());
+
+    nk_curtain_snapshot snap;
+    nk_curtain_get_snapshot(&snap);
+    TEST_ASSERT_EQUAL_INT(NK_CURTAIN_OP_FAILED, snap.op_state);
+    TEST_ASSERT_TRUE(snap.failure_unseen);
+    TEST_ASSERT_NULL(strstr(snap.status_message, "開けました"));
+    TEST_ASSERT_NULL(strstr(snap.status_message, "成功"));
+    TEST_ASSERT_TRUE(nk_events_push_count(NK_EVENT_CURTAIN_CHANGED) > before);
+
+    nk_curtain_mark_result_seen();
+    nk_curtain_get_snapshot(&snap);
+    TEST_ASSERT_FALSE(snap.failure_unseen);
+    /* 確認済みにしても失敗の結果の行自体は画面に残る */
+    TEST_ASSERT_EQUAL_INT(NK_CURTAIN_OP_FAILED, snap.op_state);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_switchbot_v11_hmac_signature);
     RUN_TEST(test_credentials_masked_to_last_4_chars);
     RUN_TEST(test_schedule_persistence_and_next_trigger);
+    RUN_TEST(test_curtain_disconnected_failure_emits_event_and_stays_unseen);
     return UNITY_END();
 }

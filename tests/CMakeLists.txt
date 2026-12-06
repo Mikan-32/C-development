@@ -22,6 +22,20 @@ add_executable(test_ui_agreement unit/ui/test_ui_agreement.c)
 target_link_libraries(test_ui_agreement PRIVATE nk_ui nk_data nk_unity nk_options)
 add_test(NAME ui.agreement COMMAND test_ui_agreement)
 
+# ui：例外処理（UX-7 全 24 状態・AI-2 理由コード・中断再開・電池・分析再実行・SDL_PushEvent）
+add_executable(test_ui_exceptions unit/ui/test_ui_exceptions.c)
+target_link_libraries(test_ui_exceptions PRIVATE
+    nk_ui
+    nk_data
+    nk_curtain
+    nk_events
+    nk_analysis
+    nk_unity
+    nk_options
+    SDL3::SDL3
+)
+add_test(NAME ui.exceptions COMMAND test_ui_exceptions)
+
 endif()
 # data：同意の保存・版の確認・取り消し
 add_executable(test_data_consent unit/data/test_data_consent.c)
@@ -43,7 +57,19 @@ nk_add_core_test(nk_sqlcipher_check unit/sqlcipher_check.c sqlcipher_check nk_da
 nk_add_core_test(nk_data_check unit/data_check.c data_encryption nk_data)
 nk_add_core_test(nk_session_check unit/session_check.c session_consent nk_session)
 nk_add_core_test(nk_session_unity_check unit/session_unity_check.c session_unity nk_session)
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+
 nk_add_core_test(test_curtain unit/test_curtain.c curtain.unit nk_curtain nk_curtain_api nk_data)
+add_executable(nk_curtain_fake_server_probe unit/test_curtain_fake_server.c)
+target_link_libraries(nk_curtain_fake_server_probe PRIVATE nk_options nk_curtain nk_curtain_api nk_data nk_events)
+add_test(
+    NAME curtain.fake_server
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/unit/run_fake_server_test.py"
+            --probe $<TARGET_FILE:nk_curtain_fake_server_probe>
+            --server "${PROJECT_SOURCE_DIR}/scripts/fake_switchbot_server.py"
+)
+set_tests_properties(curtain.fake_server PROPERTIES TIMEOUT 60)
 nk_add_core_test(test_sensing_replay test_sensing_replay.c sensing_replay nk_replay)
 set_tests_properties(sensing_replay PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 nk_add_core_test(nk_wav_reader_check unit/wav_reader_check.c wav_reader nk_replay)
@@ -148,8 +174,6 @@ nk_add_core_test(
 )
 
 # Python参照実装・固定期待値・C版の分析と保存結果を比較する。
-find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
-
 add_executable(nk_analysis_golden_check unit/analysis_golden_check.c)
 target_link_libraries(nk_analysis_golden_check PRIVATE nk_options nk_app_analysis)
 

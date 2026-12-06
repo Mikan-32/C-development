@@ -61,7 +61,9 @@ typedef struct nk_curtain_snapshot {
     char last_checked_time[16];
 
     nk_curtain_op_state op_state;
+    nk_curtain_api_error last_api_error;
     bool command_accepted; /* true なら「動いています」、false なら「カーテンに伝えています」 */
+    bool failure_unseen;   /* 失敗・未確認をユーザーが確認するまで残すフラグ */
     char status_message[128];
 
     nk_curtain_schedule schedule;
@@ -93,6 +95,9 @@ nk_result nk_curtain_disconnect(void);
 
 /* 現在の状態スナップショットをスレッドセーフに取得する */
 void nk_curtain_get_snapshot(nk_curtain_snapshot *out_snapshot);
+
+/* 失敗・未確認の表示をユーザーが確認済みとして記録する（結果の行自体は残す） */
+void nk_curtain_mark_result_seen(void);
 
 /* 状態即時確認（手動更新 / 未確認からの再確認） */
 nk_result nk_curtain_refresh_status(void);
