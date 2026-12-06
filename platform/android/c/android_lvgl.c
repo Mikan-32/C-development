@@ -1,5 +1,6 @@
 #include "android_lvgl.h"
 
+#include "android_alarm_schedule.h"
 #include "nk_theme.h"
 #include "nk_ui_store.h"
 #include "nk_widgets.h"
@@ -33,9 +34,44 @@ struct nk_android_lvgl {
     bool lvgl_ready;
     bool theme_ready;
     bool ui_ready;
+    bool alarm_checked;
+    bool alarm_refresh;
+    nk_alarm_settings alarm_seen;
 };
 
 static nk_android_lvgl *s_active;
+
+/* 設定の各値を比べ、保存した設定が変わったかを調べる。 */
+static bool same_alarm_settings(const nk_alarm_settings *a, const nk_alarm_settings *b) {
+    return a->weekday.enabled == b->weekday.enabled && a->weekday.hour == b->weekday.hour &&
+           a->weekday.minute == b->weekday.minute && a->weekend.enabled == b->weekend.enabled &&
+           a->weekend.hour == b->weekend.hour && a->weekend.minute == b->weekend.minute &&
+           a->snooze_min == b->snooze_min && a->max_count == b->max_count;
+}
+
+/* 起動・設定変更・画面復帰で予約を更新し、保存とは別の結果として表示する。 */
+static void update_alarm_schedule(nk_android_lvgl *ui) {
+    nk_alarm_settings settings = nk_ui_alarm_get_settings();
+    if (ui->alarm_checked && !ui->alarm_refresh && same_alarm_settings(&settings, &ui->alarm_seen))
+        return;
+    ui->alarm_seen = settings;
+    ui->alarm_checked = true;
+    ui->alarm_refresh = false;
+    nk_alarm_next next;
+    nk_result result = nk_android_alarm_apply(&settings, &next);
+    if (result == NK_ERROR_NOT_RUNNING)
+        nk_ui_alarm_set_schedule_status("予約更新は日時変換の接続待ちです。");
+    else if (result == NK_ERROR_PERMISSION_REQUIRED)
+        nk_ui_alarm_set_schedule_status(
+            "予約を更新できません。正確なアラームと通知の許可を確認してください。");
+    else if (result != NK_OK)
+        nk_ui_alarm_set_schedule_status(
+            "予約を更新できませんでした。以前の予約が残っている場合があります。");
+    else if (!next.enabled)
+        nk_ui_alarm_set_schedule_status("アラームの予約はありません。");
+    else
+        nk_ui_alarm_set_schedule_status("次回のアラームを予約しました。");
+}
 
 /* LVGLへ、SDLと同じ基準の経過ミリ秒を渡す。 */
 static uint32_t tick_ms(void) {
@@ -105,6 +141,7 @@ nk_result nk_android_lvgl_activate(nk_android_lvgl *ui) {
                                           SDL_LOGICAL_PRESENTATION_LETTERBOX))
         return NK_ERROR_IO;
     nk_android_lvgl_reset_input(ui);
+    ui->alarm_refresh = true;
     ui->dirty = true;
     return NK_OK;
 }
@@ -236,6 +273,7 @@ nk_result nk_android_lvgl_event(nk_android_lvgl *ui, const SDL_Event *input) {
 nk_result nk_android_lvgl_draw(nk_android_lvgl *ui) {
     if (ui == NULL)
         return NK_ERROR_ARGUMENT;
+    update_alarm_schedule(ui);
     (void)lv_timer_handler();
     if (!ui->dirty)
         return NK_OK;

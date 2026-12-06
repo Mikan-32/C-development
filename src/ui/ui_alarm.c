@@ -10,12 +10,14 @@
 static nk_alarm_settings s_settings;
 static bool s_initialized;
 static nk_data *s_database;
+static char s_schedule_status[256];
 
 static struct {
   lv_obj_t *root;
   lv_obj_t *weekday;
   lv_obj_t *weekend;
   lv_obj_t *snooze;
+  lv_obj_t *status;
 } s_card;
 
 static struct {
@@ -49,6 +51,8 @@ static void update_day_label(lv_obj_t *label, const char *name,
 static void refresh_card(void) {
   if (s_card.root == NULL)
     return;
+  lv_label_set_text(s_card.status, s_schedule_status);
+  lv_obj_set_hidden(s_card.status, s_schedule_status[0] == '\0');
   update_day_label(s_card.weekday, "平日", &s_settings.weekday);
   update_day_label(s_card.weekend, "休日", &s_settings.weekend);
   if (s_settings.max_count == 0)
@@ -60,6 +64,7 @@ static void refresh_card(void) {
 
 /* アプリ起動時やテスト開始時に設定を初期値へ戻す。 */
 void nk_ui_alarm_reset_settings(void) {
+  s_schedule_status[0] = '\0';
   s_settings = nk_alarm_settings_default();
   s_initialized = true;
   refresh_card();
@@ -100,6 +105,13 @@ bool nk_ui_alarm_set_settings(const nk_alarm_settings *settings) {
   s_initialized = true;
   refresh_card();
   return true;
+}
+
+/* OS予約の結果をコピーして保持し、現在のカードにも反映する。 */
+void nk_ui_alarm_set_schedule_status(const char *text) {
+  (void)lv_snprintf(s_schedule_status, sizeof(s_schedule_status), "%s",
+                    text != NULL ? text : "");
+  refresh_card();
 }
 
 /* カードが画面切り替えで削除されたら、部品への参照を捨てる。 */
@@ -269,6 +281,7 @@ void nk_ui_alarm_build_card(lv_obj_t *parent) {
   s_card.weekday = nk_text(s_card.root, "", NK_FS_TITLE, true, NK_INK);
   s_card.weekend = nk_text(s_card.root, "", NK_FS_BODY, false, NK_INK_2);
   s_card.snooze = nk_wrap_text(s_card.root, "", NK_FS_SMALL, false, NK_INK_2);
+  s_card.status = nk_wrap_text(s_card.root, "", NK_FS_SMALL, false, NK_INK_2);
   refresh_card();
   lv_obj_t *button = nk_button(s_card.root, "時刻・スヌーズを変更", false);
   lv_obj_add_event_cb(button, on_open_clicked, LV_EVENT_CLICKED, NULL);

@@ -19,6 +19,7 @@ typedef struct nk_android_bridge_cache {
     jmethodID capability;
     jmethodID alarm_schedule;
     jmethodID alarm_cancel;
+    jmethodID alarm_clock;
 } nk_android_bridge_cache;
 
 static nk_android_bridge_cache bridge;
@@ -79,9 +80,14 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
     }
     bridge.alarm_cancel =
         (*env)->GetStaticMethodID(env, bridge.bridge_class, "alarmCancel", "(I)I");
-    if (bridge.alarm_cancel == NULL) {
+    if (bridge.alarm_cancel == NULL)
         goto failed;
-    }
+
+    bridge.alarm_clock =
+        (*env)->GetStaticMethodID(env, bridge.bridge_class, "alarmClock", "(IIII)[J");
+    /* 日時変換のKotlin実装が未接続でも、既存の計測・画面は起動できる。 */
+    if (bridge.alarm_clock == NULL)
+        (void)clear_exception(env, "optional alarmClock");
 
     (void)__android_log_print(ANDROID_LOG_INFO, NK_BRIDGE_TAG, "NativeBridge ready");
     return JNI_VERSION_1_6;
@@ -274,6 +280,47 @@ nk_result nk_android_bridge_alarm_permissions(nk_android_alarm_permissions *out_
     }
     *out_permissions = permissions;
     return NK_OK;
+}
+
+/* Kotlinで一度に変換した候補を受け取り、JNIの配列をCの値へコピーする。 */
+nk_result nk_android_bridge_alarm_clock(const nk_alarm_settings *settings,
+                                        nk_android_alarm_clock *out_clock) {
+    if (!nk_alarm_settings_valid(settings) || out_clock == NULL)
+        return NK_ERROR_ARGUMENT;
+    JNIEnv *env = current_env();
+    if (env == NULL)
+        return NK_ERROR_IO;
+    if (bridge.alarm_clock == NULL)
+        return NK_ERROR_NOT_RUNNING;
+    jlongArray array = (jlongArray)(*env)->CallStaticObjectMethod(
+        env, bridge.bridge_class, bridge.alarm_clock, (jint)settings->weekday.hour,
+        (jint)settings->weekday.minute, (jint)settings->weekend.hour,
+        (jint)settings->weekend.minute);
+    nk_result result = NK_ERROR_IO;
+    if (clear_exception(env, "alarmClock") || array == NULL)
+        goto cleanup;
+    jsize count = (*env)->GetArrayLength(env, array);
+    if (clear_exception(env, "alarm clock length") || count != 16)
+        goto cleanup;
+    jlong values[16];
+    (*env)->GetLongArrayRegion(env, array, 0, 16, values);
+    if (clear_exception(env, "alarm clock values") || values[0] < 0 || values[1] < 0 ||
+        values[1] > 6)
+        goto cleanup;
+    nk_android_alarm_clock clock = {.utc_now_ms = (int64_t)values[0], .weekday = (int)values[1]};
+    for (int day = 0; day < 7; ++day) {
+        if (values[2 + day] < 0 || values[9 + day] < 0)
+            goto cleanup;
+        clock.weekday_ms[day] = (int64_t)values[2 + day];
+        clock.weekend_ms[day] = (int64_t)values[9 + day];
+    }
+    *out_clock = clock;
+    result = NK_OK;
+
+cleanup:
+    if (array != NULL)
+        (*env)->DeleteLocalRef(env, array);
+    return result;
 }
 
 /* Kotlinから受け取る結果コードを限定し、不明な値は入出力エラーとして扱う。 */

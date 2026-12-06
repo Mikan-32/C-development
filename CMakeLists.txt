@@ -147,6 +147,7 @@ if(ANDROID)
     add_library(main SHARED
         platform/android/c/android_main.c
         platform/android/c/android_lvgl.c
+        platform/android/c/android_alarm_schedule.c
         platform/android/c/android_bridge.c
         platform/android/c/android_consent.c
         platform/android/c/android_night.c

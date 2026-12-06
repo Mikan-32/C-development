@@ -1,5 +1,6 @@
 #define SDL_MAIN_HANDLED
 
+#include "android_alarm_schedule.h"
 #include "android_lvgl.h"
 #include "data_alarm_settings.h"
 #include "nk_db.h"
@@ -17,11 +18,30 @@ static SDL_Renderer *s_renderer;
 static nk_data *s_data;
 static nk_android_lvgl *s_ui;
 
+static int s_apply_calls;
+static nk_result s_apply_result;
+
+/* OS予約は別のテストで確認し、このテストでは描画側への結果通知を代行する。 */
+nk_result nk_android_alarm_apply(const nk_alarm_settings *settings,
+                                 nk_alarm_next *out_next) {
+  ++s_apply_calls;
+  if (s_apply_result != NK_OK)
+    return s_apply_result;
+  *out_next = (nk_alarm_next){.enabled = settings->weekday.enabled ||
+                                         settings->weekend.enabled,
+                              .days_ahead = 0,
+                              .hour = settings->weekday.hour,
+                              .minute = settings->weekday.minute};
+  return NK_OK;
+}
+
 void setUp(void);
 void tearDown(void);
 
 /* 実物のSDLをウィンドウなしで初期化し、暗号化したメモリーDBを用意する。 */
 void setUp(void) {
+  s_apply_calls = 0;
+  s_apply_result = NK_OK;
   s_surface = NULL;
   s_renderer = NULL;
   s_data = NULL;
@@ -220,9 +240,56 @@ static void test_lifecycle_and_failed_creation(void) {
   TEST_ASSERT_FALSE(nk_modal_is_open());
 }
 
+/* 設定変更と復帰だけで再予約し、失敗・成功・オフの状態をカードへ表示する。 */
+static void test_alarm_schedule_status_and_retry(void) {
+  s_apply_result = NK_ERROR_PERMISSION_REQUIRED;
+  create_ui();
+  nk_ui_open(NK_UI_NIGHT);
+  TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_lvgl_draw(s_ui));
+  TEST_ASSERT_NOT_NULL(find_label(
+      lv_screen_active(),
+      "予約を更新できません。正確なアラームと通知の許可を確認してください。"));
+  TEST_ASSERT_EQUAL_INT(1, s_apply_calls);
+  TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_lvgl_draw(s_ui));
+  TEST_ASSERT_EQUAL_INT(1, s_apply_calls);
+  nk_alarm_settings settings = nk_ui_alarm_get_settings();
+  settings.weekday.hour = 7;
+  TEST_ASSERT_TRUE(nk_ui_alarm_set_settings(&settings));
+  TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_lvgl_draw(s_ui));
+  TEST_ASSERT_EQUAL_INT(2, s_apply_calls);
+  s_apply_result = NK_ERROR_IO;
+  TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_lvgl_activate(s_ui));
+  TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_lvgl_draw(s_ui));
+  TEST_ASSERT_EQUAL_INT(3, s_apply_calls);
+  TEST_ASSERT_NOT_NULL(find_label(
+      lv_screen_active(),
+      "予約を更新できませんでした。以前の予約が残っている場合があります。"));
+  s_apply_result = NK_OK;
+  TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_lvgl_activate(s_ui));
+  TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_lvgl_draw(s_ui));
+  TEST_ASSERT_EQUAL_INT(4, s_apply_calls);
+  TEST_ASSERT_NOT_NULL(
+      find_label(lv_screen_active(), "次回のアラームを予約しました。"));
+  settings.weekday.enabled = false;
+  settings.weekend.enabled = false;
+  TEST_ASSERT_TRUE(nk_ui_alarm_set_settings(&settings));
+  TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_lvgl_draw(s_ui));
+  TEST_ASSERT_EQUAL_INT(5, s_apply_calls);
+  TEST_ASSERT_NOT_NULL(
+      find_label(lv_screen_active(), "アラームの予約はありません。"));
+  settings.weekday.enabled = true;
+  s_apply_result = NK_ERROR_NOT_RUNNING;
+  TEST_ASSERT_TRUE(nk_ui_alarm_set_settings(&settings));
+  TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_lvgl_draw(s_ui));
+  TEST_ASSERT_EQUAL_INT(6, s_apply_calls);
+  TEST_ASSERT_NOT_NULL(
+      find_label(lv_screen_active(), "予約更新は日時変換の接続待ちです。"));
+}
+
 /* SDLのソフトウェア描画先を使い、Android用のUI橋渡しをPCでも確認する。 */
 int main(void) {
   UNITY_BEGIN();
+  RUN_TEST(test_alarm_schedule_status_and_retry);
   RUN_TEST(test_load_and_draw);
   RUN_TEST(test_fast_tap_opens_settings);
   RUN_TEST(test_actions_request_check_screen);

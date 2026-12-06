@@ -1,5 +1,6 @@
 #ifndef NK_ANDROID_BRIDGE_H
 #define NK_ANDROID_BRIDGE_H
+#include "alarm_settings.h"
 #include "result.h"
 
 #include <stdbool.h>
@@ -23,6 +24,17 @@ typedef enum nk_android_night_state {
 } nk_android_night_state;
 nk_android_night_state nk_android_bridge_night_state(void);
 nk_result nk_android_bridge_notifications_allowed(int *out_allowed);
+
+typedef struct nk_android_alarm_clock {
+    int64_t utc_now_ms;
+    int weekday;
+    int64_t weekday_ms[7];
+    int64_t weekend_ms[7];
+} nk_android_alarm_clock;
+
+/* 同じ日時・タイムゾーンの候補を受け取る。未接続はNK_ERROR_NOT_RUNNING。 */
+nk_result nk_android_bridge_alarm_clock(const nk_alarm_settings *settings,
+                                        nk_android_alarm_clock *out_clock);
 
 typedef struct nk_android_alarm_permissions {
     bool exact_alarm;

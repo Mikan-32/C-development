@@ -27,6 +27,9 @@ nk_alarm_settings nk_ui_alarm_get_settings(void);
 /* 範囲を確認し、DB接続中は保存が成功した場合だけ画面上の設定も変更する。 */
 bool nk_ui_alarm_set_settings(const nk_alarm_settings *settings);
 
+/* 設定の保存とは別に、OSへの予約結果を表示する。NULLなら表示を消す。 */
+void nk_ui_alarm_set_schedule_status(const char *text);
+
 /* 睡眠モードに、現在の設定の要約と変更ボタンを作る。 */
 void nk_ui_alarm_build_card(lv_obj_t *parent);
 
