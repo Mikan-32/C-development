@@ -16,6 +16,7 @@ typedef enum nk_ui_screen {
     NK_UI_SETTINGS,        /* ST-01 設定 */
     NK_UI_BEDROOM,         /* BR-01 寝室（設定の中） */
     NK_UI_CURTAIN_CONNECT, /* BR-02 カーテンをつなぐ */
+    NK_UI_AUTOMODE_SETUP,  /* BR-03 自動モードを有効にする */
     NK_UI_SCREEN_COUNT
 } nk_ui_screen;
 

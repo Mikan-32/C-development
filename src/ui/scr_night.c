@@ -1,7 +1,39 @@
 /*
  * NT-01 睡眠モード（UX-6 の内容：今夜の確認、サウンド、再生の操作、アラーム、主ボタン）
  */
+#include "automode.h"
+#include "curtain.h"
 #include "ui_internal.h"
+
+static bool s_tracking_active = false;
+
+static void on_start_tracking_clicked(lv_event_t *e) {
+    (void)e;
+    (void)nk_curtain_init();
+    (void)nk_automode_init();
+    s_tracking_active = true;
+    /* ADR-0009 動作 3: 「おやすみ」で計測を始めたら、カーテンを閉める */
+    (void)nk_automode_on_sleep_start_async();
+    nk_ui_open(NK_UI_NIGHT);
+}
+
+static void on_wake_up_clicked(lv_event_t *e) {
+    (void)e;
+    (void)nk_curtain_init();
+    (void)nk_automode_init();
+    s_tracking_active = false;
+    /* ADR-0009 動作 4: アラームより前に「起きた」を押したら、その時点でカーテンを開ける */
+    (void)nk_automode_on_wake_up_async();
+    nk_ui_open(NK_UI_NIGHT);
+}
+
+static const char *night_wday_jp(int wday) {
+    static const char *const k_names[7] = {"日", "月", "火", "水", "木", "金", "土"};
+    if (wday < 0 || wday > 6) {
+        return "日";
+    }
+    return k_names[wday];
+}
 
 static void check_line(lv_obj_t *card, const char *mark, lv_color_t color, const char *text) {
     lv_obj_t *row = nk_box(card, LV_FLEX_FLOW_ROW);
@@ -75,17 +107,48 @@ void nk_build_night(lv_obj_t *page) {
     sound_tiles(sound);
     player(sound);
 
+    (void)nk_curtain_init();
+    (void)nk_automode_init();
+    nk_automode_snapshot asnap;
+    nk_automode_get_snapshot(&asnap);
+
     /* アラーム */
     lv_obj_t *alarm = nk_card(page);
-    nk_card_title(alarm, "アラーム", "スヌーズ 5分・3回まで");
+    char alarm_note[64];
+    if (asnap.enabled && asnap.next_plan.has_alarm) {
+        lv_snprintf(alarm_note, sizeof(alarm_note), "自動モードで %d:%02d にセット済み",
+                    asnap.next_plan.alarm_local.hour, asnap.next_plan.alarm_local.min);
+    } else {
+        lv_snprintf(alarm_note, sizeof(alarm_note), "スヌーズ 5分・3回まで");
+    }
+    nk_card_title(alarm, "アラーム", alarm_note);
     lv_obj_t *row = nk_box(alarm, LV_FLEX_FLOW_ROW);
     lv_obj_t *when = nk_box(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_grow(when, 1);
     lv_obj_set_flex_align(when, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
-    nk_text(when, "8:00", NK_FS_BIG + 4, true, NK_INK);
-    nk_text(when, "あす（日）", NK_FS_BODY, false, NK_INK_2);
-    nk_switch(row, true);
+    char alarm_time[16];
+    char alarm_day[32];
+    if (asnap.next_plan.has_alarm) {
+        lv_snprintf(alarm_time, sizeof(alarm_time), "%d:%02d", asnap.next_plan.alarm_local.hour,
+                    asnap.next_plan.alarm_local.min);
+        lv_snprintf(alarm_day, sizeof(alarm_day), "次回（%s）",
+                    night_wday_jp(asnap.next_plan.alarm_local.wday));
+    } else {
+        lv_snprintf(alarm_time, sizeof(alarm_time), "8:00");
+        lv_snprintf(alarm_day, sizeof(alarm_day), "オフ");
+    }
+    nk_text(when, alarm_time, NK_FS_BIG + 4, true, NK_INK);
+    nk_text(when, alarm_day, NK_FS_BODY, false, NK_INK_2);
+    nk_switch(row, asnap.enabled ? asnap.next_plan.has_alarm : true);
 
     /* 主ボタン */
-    nk_button(page, "計測をはじめる", true);
+    if (!s_tracking_active) {
+        lv_obj_t *start_btn = nk_button(page, "計測をはじめる", true);
+        lv_obj_add_event_cb(start_btn, on_start_tracking_clicked, LV_EVENT_CLICKED, NULL);
+    } else {
+        nk_wrap_text(page, "計測中です（自動モード有効時は就寝時にカーテンを閉めています）",
+                     NK_FS_SMALL, false, NK_GOOD);
+        lv_obj_t *wake_btn = nk_button(page, "起きた（計測を終える）", true);
+        lv_obj_add_event_cb(wake_btn, on_wake_up_clicked, LV_EVENT_CLICKED, NULL);
+    }
 }
