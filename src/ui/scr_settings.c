@@ -3,6 +3,8 @@
  */
 #include "automode.h"
 #include "curtain.h"
+#include "nk_app_state.h"
+#include "nk_ux7.h"
 #include "nk_widgets.h"
 #include "ui_internal.h"
 
@@ -337,7 +339,7 @@ void nk_build_settings(lv_obj_t *page) {
     lv_obj_add_event_cb(page, on_settings_deleted, LV_EVENT_DELETE, NULL);
 
     nk_curtain_snapshot snap;
-    nk_curtain_get_snapshot(&snap);
+    nk_app_state_effective_curtain(&snap);
     nk_automode_snapshot asnap;
     nk_automode_get_snapshot(&asnap);
 
@@ -381,6 +383,10 @@ void nk_build_settings(lv_obj_t *page) {
     lv_obj_t *row_license = item(other, "ライセンス表示", NULL, NULL);
     lv_obj_set_clickable(row_license, true);
     lv_obj_add_event_cb(row_license, on_license_clicked, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *row_debug =
+        item(other, "デバッグ設定（UX-7・時刻早送り）", "PC 検証用（F12 でも開けます）", NULL);
+    nk_on_click_open(row_debug, NK_UI_DEBUG);
 
     lv_obj_t *version =
         nk_text(page, "ねむのき 0.1.0（画面の試作）", NK_FS_CAPTION, false, NK_INK_3);
@@ -555,7 +561,7 @@ static void on_bedroom_timer(lv_timer_t *timer) {
         return;
     }
     nk_curtain_snapshot snap;
-    nk_curtain_get_snapshot(&snap);
+    nk_app_state_effective_curtain(&snap);
     nk_automode_snapshot asnap;
     nk_automode_get_snapshot(&asnap);
     if (snap.op_state != s_last_rendered_op || snap.conn_state != s_last_rendered_conn ||
@@ -565,7 +571,7 @@ static void on_bedroom_timer(lv_timer_t *timer) {
         asnap.skip_next_open != s_last_rendered_auto_skip ||
         asnap.curtain_task_running != s_last_rendered_auto_busy ||
         asnap.log_count != s_last_rendered_auto_logs) {
-        nk_ui_open(NK_UI_BEDROOM);
+        nk_ui_refresh();
     }
 }
 
@@ -716,12 +722,33 @@ static void plan_row(lv_obj_t *card, const char *name, const char *time_text, bo
     lv_obj_add_event_cb(sw, toggle_cb, LV_EVENT_VALUE_CHANGED, NULL);
 }
 
+static void on_open_curtain_connect_clicked(lv_event_t *e) {
+    (void)e;
+    nk_ui_open(NK_UI_CURTAIN_CONNECT);
+}
+
+static nk_op_result_state map_bedroom_op(nk_curtain_op_state st) {
+    switch (st) {
+    case NK_CURTAIN_OP_PENDING:
+        return NK_OP_RESULT_PENDING;
+    case NK_CURTAIN_OP_CONFIRMED:
+        return NK_OP_RESULT_OK;
+    case NK_CURTAIN_OP_FAILED:
+        return NK_OP_RESULT_FAILED;
+    case NK_CURTAIN_OP_UNCONFIRMED:
+        return NK_OP_RESULT_UNCONFIRMED;
+    case NK_CURTAIN_OP_IDLE:
+    default:
+        return NK_OP_RESULT_IDLE;
+    }
+}
+
 void nk_build_bedroom(lv_obj_t *page) {
     ensure_curtain();
     (void)nk_automode_refresh_readiness();
 
     nk_curtain_snapshot snap;
-    nk_curtain_get_snapshot(&snap);
+    nk_app_state_effective_curtain(&snap);
     nk_automode_snapshot asnap;
     nk_automode_get_snapshot(&asnap);
 
@@ -743,52 +770,57 @@ void nk_build_bedroom(lv_obj_t *page) {
     /* 見出し */
     nk_header(page, "設定", "寝室");
 
-    /* 状態の帯（UX-7: 一時停止中 ST-AUTO-PAUSED / 正確なアラーム許可なし ST-PERM-EXACT-ALARM） */
-    nk_automode_pause_reason pre_missing = NK_AUTOMODE_PAUSE_NONE;
-    (void)nk_automode_check_prerequisites(&pre_missing);
-    if (asnap.state == NK_AUTOMODE_PAUSED) {
-        lv_obj_t *banner = nk_card(page);
-        lv_obj_set_style_border_width(banner, 2, 0);
-        lv_obj_set_style_border_color(banner, NK_SERIOUS, 0);
-        lv_obj_set_style_pad_row(banner, 6, 0);
-        char pause_title[160];
-        lv_snprintf(pause_title, sizeof(pause_title), "自動モードを一時停止しています：%s",
-                    asnap.pause_reason_text);
-        nk_wrap_text(banner, pause_title, NK_FS_SMALL + 1, true, NK_SERIOUS);
-        nk_wrap_text(banner, asnap.pause_fix_text, NK_FS_CAPTION + 1, false, NK_INK_2);
-        if (asnap.pause_reason == NK_AUTOMODE_PAUSE_NO_EXACT_ALARM) {
+    /* 0 状態の帯（UX-7 優先順で上部に最大 1
+     * つだけ表示：デバッグ/アプリ状態を優先し、それ以外は自動モード実状態を表示） */
+    nk_ux7_state_id top_banner = nk_app_state_select_banner(NK_UI_BEDROOM);
+    if (top_banner != NK_UX7_NONE) {
+        nk_ui_render_top_banner(page, NK_UI_BEDROOM);
+    } else {
+        nk_automode_pause_reason pre_missing = NK_AUTOMODE_PAUSE_NONE;
+        (void)nk_automode_check_prerequisites(&pre_missing);
+        if (asnap.state == NK_AUTOMODE_PAUSED) {
+            lv_obj_t *banner = nk_card(page);
+            lv_obj_set_style_border_width(banner, 2, 0);
+            lv_obj_set_style_border_color(banner, NK_SERIOUS, 0);
+            lv_obj_set_style_pad_row(banner, 6, 0);
+            char pause_title[160];
+            lv_snprintf(pause_title, sizeof(pause_title), "自動モードを一時停止しています：%s",
+                        asnap.pause_reason_text);
+            nk_wrap_text(banner, pause_title, NK_FS_SMALL + 1, true, NK_SERIOUS);
+            nk_wrap_text(banner, asnap.pause_fix_text, NK_FS_CAPTION + 1, false, NK_INK_2);
+            if (asnap.pause_reason == NK_AUTOMODE_PAUSE_NO_EXACT_ALARM) {
+                lv_obj_t *fix_btn = nk_button(banner, "設定を開く", false);
+                lv_obj_set_height(fix_btn, 44);
+                lv_obj_add_event_cb(fix_btn, on_automode_fix_exact_alarm_clicked, LV_EVENT_CLICKED,
+                                    NULL);
+            } else if (asnap.pause_reason == NK_AUTOMODE_PAUSE_CURTAIN_DISCONNECTED ||
+                       asnap.pause_reason == NK_AUTOMODE_PAUSE_CURTAIN_AUTH) {
+                lv_obj_t *fix_btn = nk_button(banner, "カーテンをつなぐ", false);
+                lv_obj_set_height(fix_btn, 44);
+                nk_on_click_open(fix_btn, NK_UI_CURTAIN_CONNECT);
+            } else {
+                lv_obj_t *fix_btn = nk_button(banner, "状態を確かめる", false);
+                lv_obj_set_height(fix_btn, 44);
+                lv_obj_add_event_cb(fix_btn, on_automode_recheck_clicked, LV_EVENT_CLICKED, NULL);
+            }
+        } else if (pre_missing == NK_AUTOMODE_PAUSE_NO_EXACT_ALARM) {
+            lv_obj_t *banner = nk_card(page);
+            lv_obj_set_style_border_width(banner, 2, 0);
+            lv_obj_set_style_border_color(banner, NK_SERIOUS, 0);
+            nk_wrap_text(banner,
+                         "正確な時刻に鳴らすための許可がオフです。アラームと自動モードが使えません",
+                         NK_FS_SMALL + 1, true, NK_SERIOUS);
             lv_obj_t *fix_btn = nk_button(banner, "設定を開く", false);
             lv_obj_set_height(fix_btn, 44);
             lv_obj_add_event_cb(fix_btn, on_automode_fix_exact_alarm_clicked, LV_EVENT_CLICKED,
                                 NULL);
-        } else if (asnap.pause_reason == NK_AUTOMODE_PAUSE_CURTAIN_DISCONNECTED ||
-                   asnap.pause_reason == NK_AUTOMODE_PAUSE_CURTAIN_AUTH) {
-            lv_obj_t *fix_btn = nk_button(banner, "カーテンをつなぐ", false);
-            lv_obj_set_height(fix_btn, 44);
-            nk_on_click_open(fix_btn, NK_UI_CURTAIN_CONNECT);
-        } else {
-            lv_obj_t *fix_btn = nk_button(banner, "状態を確かめる", false);
-            lv_obj_set_height(fix_btn, 44);
-            lv_obj_add_event_cb(fix_btn, on_automode_recheck_clicked, LV_EVENT_CLICKED, NULL);
         }
-    } else if (pre_missing == NK_AUTOMODE_PAUSE_NO_EXACT_ALARM) {
-        lv_obj_t *banner = nk_card(page);
-        lv_obj_set_style_border_width(banner, 2, 0);
-        lv_obj_set_style_border_color(banner, NK_SERIOUS, 0);
-        nk_wrap_text(banner,
-                     "正確な時刻に鳴らすための許可がオフです。アラームと自動モードが使えません",
-                     NK_FS_SMALL + 1, true, NK_SERIOUS);
-        lv_obj_t *fix_btn = nk_button(banner, "設定を開く", false);
-        lv_obj_set_height(fix_btn, 44);
-        lv_obj_add_event_cb(fix_btn, on_automode_fix_exact_alarm_clicked, LV_EVENT_CLICKED, NULL);
     }
 
-    /* 1 接続の札（タップで BR-02 カーテンをつなぐへ） */
+    /* 1 接続の札（ST-CURTAIN-CHECKING / ST-CURTAIN-OFFLINE 対応・タップで BR-02 へ） */
     lv_obj_t *link_card = nk_card(page);
-    lv_obj_set_flex_flow(link_card, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(link_card, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
-                          LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_ver(link_card, 10, 0);
+    lv_obj_t *link_top = nk_box(link_card, LV_FLEX_FLOW_ROW);
 
     const char *badge_txt = "未接続";
     lv_color_t badge_col = NK_INK_3;
@@ -802,7 +834,7 @@ void nk_build_bedroom(lv_obj_t *page) {
         badge_txt = "つながりません";
         badge_col = NK_SERIOUS;
     }
-    nk_pill(link_card, badge_txt, badge_col, true);
+    nk_pill(link_top, badge_txt, badge_col, true);
 
     char link_lbl[64];
     if (snap.device_name[0] != '\0') {
@@ -810,8 +842,21 @@ void nk_build_bedroom(lv_obj_t *page) {
     } else {
         lv_snprintf(link_lbl, sizeof(link_lbl), "カーテンをつなぐ ›");
     }
-    nk_text(link_card, link_lbl, NK_FS_SMALL, false, NK_INK_2);
-    nk_on_click_open(link_card, NK_UI_CURTAIN_CONNECT);
+    lv_obj_t *link_txt = nk_text(link_top, link_lbl, NK_FS_SMALL, false, NK_INK_2);
+    nk_on_click_open(link_txt, NK_UI_CURTAIN_CONNECT);
+
+    if (snap.conn_state == NK_CURTAIN_CONN_CHECKING) {
+        nk_wrap_text(link_card, "カーテンの状態を確かめています", NK_FS_SMALL, false, NK_INK_2);
+    } else if (snap.conn_state == NK_CURTAIN_CONN_OFFLINE) {
+        nk_wrap_text(link_card,
+                     "カーテンにつながりません。ハブの電源とインターネット接続を確かめてください",
+                     NK_FS_SMALL, false, NK_SERIOUS);
+        lv_obj_t *retry_conn = nk_button(link_card, "もう一度試す", false);
+        lv_obj_set_height(retry_conn, 42);
+        lv_obj_add_event_cb(retry_conn, on_refresh_clicked, LV_EVENT_CLICKED, NULL);
+    } else {
+        nk_on_click_open(link_card, NK_UI_CURTAIN_CONNECT);
+    }
 
     /* 2 カーテンの状態 */
     lv_obj_t *state = nk_card(page);
@@ -880,40 +925,24 @@ void nk_build_bedroom(lv_obj_t *page) {
     nk_text(scale, "離したときに命令を送ります", NK_FS_CAPTION, false, NK_INK_3);
     nk_text(scale, "100%", NK_FS_CAPTION, false, NK_INK_3);
 
-    /* 4 結果の行 */
+    /* 4 結果の行（UX-7 nk_op_result 部品：4 状態・失敗/未確認を残す） */
     lv_obj_t *result = nk_card(page);
     nk_text(result, "直近の結果", NK_FS_CAPTION, false, NK_INK_3);
-    lv_obj_t *done = nk_box(result, LV_FLEX_FLOW_ROW);
-    if (snap.op_state == NK_CURTAIN_OP_PENDING) {
-        lv_obj_t *sp = lv_spinner_create(done);
-        lv_obj_set_size(sp, 22, 22);
-        lv_obj_set_flex_grow(nk_wrap_text(done, snap.status_message, NK_FS_BODY, true, NK_INK), 1);
-        nk_pill(done, snap.command_accepted ? "動作中" : "送信中", NK_WARN, false);
-    } else if (snap.op_state == NK_CURTAIN_OP_CONFIRMED) {
-        lv_obj_set_flex_grow(nk_wrap_text(done, snap.status_message, NK_FS_BODY + 1, true, NK_INK),
-                             1);
-        nk_pill(done, "確認済み", NK_GOOD, false);
-    } else if (snap.op_state == NK_CURTAIN_OP_FAILED) {
-        lv_obj_set_flex_grow(
-            nk_wrap_text(done, snap.status_message, NK_FS_SMALL + 1, true, NK_SERIOUS), 1);
-        nk_pill(done, "失敗", NK_SERIOUS, false);
-        lv_obj_t *act = nk_box(result, LV_FLEX_FLOW_ROW);
-        lv_obj_t *retry = nk_button(act, "もう一度", false);
-        lv_obj_set_flex_grow(retry, 1);
-        lv_obj_add_event_cb(retry, snap.target_open_pct >= 50 ? on_open_clicked : on_close_clicked,
-                            LV_EVENT_CLICKED, NULL);
-        lv_obj_t *chk = nk_button(act, "接続を確かめる", false);
-        lv_obj_set_flex_grow(chk, 1);
-        nk_on_click_open(chk, NK_UI_CURTAIN_CONNECT);
+    nk_op_result_config ocfg;
+    memset(&ocfg, 0, sizeof(ocfg));
+    ocfg.state = map_bedroom_op(snap.op_state);
+    ocfg.accepted = snap.command_accepted;
+    ocfg.message = snap.status_message;
+    if (snap.op_state == NK_CURTAIN_OP_FAILED) {
+        ocfg.primary_btn_text = "もう一度";
+        ocfg.on_primary = snap.target_open_pct >= 50 ? on_open_clicked : on_close_clicked;
+        ocfg.secondary_btn_text = "接続を確かめる";
+        ocfg.on_secondary = on_open_curtain_connect_clicked;
     } else if (snap.op_state == NK_CURTAIN_OP_UNCONFIRMED) {
-        lv_obj_set_flex_grow(
-            nk_wrap_text(done, snap.status_message, NK_FS_SMALL + 1, true, NK_WARN), 1);
-        nk_pill(done, "未確認", NK_WARN, false);
-        lv_obj_t *ver = nk_button(result, "状態を確かめる", false);
-        lv_obj_add_event_cb(ver, on_refresh_clicked, LV_EVENT_CLICKED, NULL);
-    } else {
-        nk_text(done, "まだ操作していません", NK_FS_BODY, false, NK_INK_2);
+        ocfg.primary_btn_text = "状態を確かめる";
+        ocfg.on_primary = on_refresh_clicked;
     }
+    (void)nk_op_result(result, &ocfg);
 
     /* 5 予約（自動モードがオンの間は使えなくし「自動モードで管理しています」と表示：UX-5 1章） */
     lv_obj_t *plan = nk_card(page);
@@ -1189,10 +1218,28 @@ static lv_obj_t *make_input(lv_obj_t *parent, const char *placeholder, bool pass
     return ta;
 }
 
+static void on_repaste_credentials(lv_event_t *e) {
+    (void)e;
+    if (s_ta_token != NULL) {
+        lv_textarea_set_text(s_ta_token, "");
+    }
+    if (s_ta_secret != NULL) {
+        lv_textarea_set_text(s_ta_secret, "");
+    }
+    char *clip = SDL_GetClipboardText();
+    if (clip != NULL && clip[0] != '\0' && s_ta_token != NULL) {
+        lv_textarea_set_text(s_ta_token, clip);
+    }
+    if (clip != NULL) {
+        SDL_free(clip);
+    }
+}
+
 void nk_build_curtain_connect(lv_obj_t *page) {
     ensure_curtain();
     nk_curtain_snapshot snap;
-    nk_curtain_get_snapshot(&snap);
+    nk_app_state_effective_curtain(&snap);
+    bool is_auth_err = (snap.last_api_error == NK_CURTAIN_API_ERR_AUTH);
 
     nk_header(page, "寝室", "カーテンをつなぐ");
 
@@ -1215,6 +1262,10 @@ void nk_build_curtain_connect(lv_obj_t *page) {
     lv_obj_set_clickable(paste_tok, true);
     lv_obj_add_event_cb(paste_tok, on_paste_token, LV_EVENT_CLICKED, NULL);
     s_ta_token = make_input(cred, "トークンを貼り付け", false);
+    if (is_auth_err) {
+        lv_obj_set_style_border_width(s_ta_token, 2, 0);
+        lv_obj_set_style_border_color(s_ta_token, NK_SERIOUS, 0);
+    }
 
     char sec_cap[48];
     lv_snprintf(sec_cap, sizeof(sec_cap), "シークレット（保存済み：%s）", snap.masked_secret);
@@ -1224,6 +1275,19 @@ void nk_build_curtain_connect(lv_obj_t *page) {
     lv_obj_set_clickable(paste_sec, true);
     lv_obj_add_event_cb(paste_sec, on_paste_secret, LV_EVENT_CLICKED, NULL);
     s_ta_secret = make_input(cred, "シークレットを貼り付け", true);
+    if (is_auth_err) {
+        lv_obj_set_style_border_width(s_ta_secret, 2, 0);
+        lv_obj_set_style_border_color(s_ta_secret, NK_SERIOUS, 0);
+    }
+
+    /* ST-CURTAIN-AUTH：入力欄の下に認証エラー文と「貼り付け直す」ボタン（UX-7） */
+    if (is_auth_err) {
+        nk_wrap_text(cred, "トークンかシークレットが違うか、端末の時刻がずれています", NK_FS_SMALL,
+                     true, NK_SERIOUS);
+        lv_obj_t *repaste = nk_button(cred, "貼り付け直す", false);
+        lv_obj_set_height(repaste, 42);
+        lv_obj_add_event_cb(repaste, on_repaste_credentials, LV_EVENT_CLICKED, NULL);
+    }
 
     lv_obj_t *url_row = nk_box(cred, LV_FLEX_FLOW_ROW);
     nk_text(url_row, "接続先 URL（検証用）", NK_FS_CAPTION, false, NK_INK_3);
@@ -1236,7 +1300,7 @@ void nk_build_curtain_connect(lv_obj_t *page) {
     lv_obj_t *btn_conn = nk_button(cred, "つなぐ", true);
     lv_obj_add_event_cb(btn_conn, on_connect_submit, LV_EVENT_CLICKED, NULL);
 
-    if (snap.status_message[0] != '\0') {
+    if (!is_auth_err && snap.status_message[0] != '\0') {
         nk_wrap_text(cred, snap.status_message, NK_FS_SMALL, false,
                      snap.conn_state == NK_CURTAIN_CONN_CONNECTED ? NK_GOOD : NK_SERIOUS);
     }

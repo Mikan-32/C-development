@@ -1,7 +1,10 @@
 #include "data_consent.h"
 #include "lvgl.h"
+#include "nk_app_state.h"
 #include "nk_db.h"
+#include "nk_events.h"
 #include "nk_theme.h"
+#include "pc_debug.h"
 #include "ui.h"
 #include "ui_agreement.h"
 #include "ui_font.h"
@@ -26,6 +29,7 @@ static SDL_Texture *s_texture = NULL;
 static void *s_font_data = NULL;
 static size_t s_font_size = 0;
 static bool s_running = true;
+static uint32_t s_capture_fb[WINDOW_WIDTH * WINDOW_HEIGHT];
 
 static uint32_t s_kbd_queue[KBD_QUEUE_SIZE];
 static size_t s_kbd_head = 0;
@@ -81,6 +85,15 @@ static void kbd_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
 }
 
 static void handle_sdl_key_down(const SDL_KeyboardEvent *kev) {
+    if (nk_pc_debug_handle_key(kev, s_capture_fb, WINDOW_WIDTH, WINDOW_HEIGHT)) {
+        return;
+    }
+
+    if (kev->key == SDLK_ESCAPE) {
+        (void)nk_ui_back();
+        return;
+    }
+
     if ((kev->mod & SDL_KMOD_CTRL) != 0 && kev->key == SDLK_V) {
         char *clip = SDL_GetClipboardText();
         if (clip != NULL) {
@@ -161,8 +174,18 @@ static void goto_permissions(void) {
 static void flush_cb(lv_display_t *d, const lv_area_t *area, uint8_t *px_map) {
     int32_t w = lv_area_get_width(area);
     int32_t h = lv_area_get_height(area);
-    SDL_Rect rect = {area->x1, area->y1, w, h};
-    SDL_UpdateTexture(s_texture, &rect, px_map, w * 4);
+    const uint32_t *src = (const uint32_t *)px_map;
+    for (int32_t row = 0; row < h; row++) {
+        int32_t dy = area->y1 + row;
+        if (dy >= 0 && dy < WINDOW_HEIGHT && area->x1 >= 0 && area->x1 + w <= WINDOW_WIDTH) {
+            memcpy(&s_capture_fb[dy * WINDOW_WIDTH + area->x1], &src[row * w],
+                   (size_t)w * sizeof(uint32_t));
+        }
+    }
+    if (s_texture != NULL) {
+        SDL_Rect rect = {area->x1, area->y1, w, h};
+        SDL_UpdateTexture(s_texture, &rect, px_map, w * 4);
+    }
     lv_display_flush_ready(d);
 }
 
@@ -177,43 +200,52 @@ static void mouse_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
 }
 
 int main(int argc, char *argv[]) {
-    (void)argc;
-    (void)argv;
+    nk_pc_debug_options dbg_opts;
+    nk_pc_debug_parse_args(argc, argv, &dbg_opts);
+    bool headless_capture = (dbg_opts.capture_dir != NULL && dbg_opts.capture_dir[0] != '\0');
 
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS)) {
+    Uint32 sdl_flags =
+        headless_capture ? SDL_INIT_EVENTS : (SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS);
+    if (!SDL_Init(sdl_flags)) {
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
         return 1;
     }
 
-    // DB初期化と保存済み同意状態の読み込み
-    const char *dev_key = "nemunoki_dev_key";
-    nk_db_open("nemunoki_dev.db", dev_key, (int)strlen(dev_key));
-    nk_data_consent_init();
+    (void)nk_events_init();
 
-    s_window = SDL_CreateWindow("nemunoki", WINDOW_WIDTH, WINDOW_HEIGHT, 0);
-    if (s_window == NULL) {
-        SDL_Log("SDL_CreateWindow failed: %s", SDL_GetError());
-        nk_db_close();
-        SDL_Quit();
-        return 1;
+    // DB初期化と保存済み同意状態・中断計測の確認
+    const char *dev_key = "nemunoki_dev_key";
+    if (!headless_capture) {
+        nk_db_open("nemunoki_dev.db", dev_key, (int)strlen(dev_key));
+        nk_data_consent_init();
     }
-    s_renderer = SDL_CreateRenderer(s_window, NULL);
-    if (s_renderer == NULL) {
-        SDL_Log("SDL_CreateRenderer failed: %s", SDL_GetError());
-        SDL_DestroyWindow(s_window);
-        nk_db_close();
-        SDL_Quit();
-        return 1;
-    }
-    s_texture = SDL_CreateTexture(s_renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
-                                  WINDOW_WIDTH, WINDOW_HEIGHT);
-    if (s_texture == NULL) {
-        SDL_Log("SDL_CreateTexture failed: %s", SDL_GetError());
-        SDL_DestroyRenderer(s_renderer);
-        SDL_DestroyWindow(s_window);
-        nk_db_close();
-        SDL_Quit();
-        return 1;
+
+    if (!headless_capture) {
+        s_window = SDL_CreateWindow("nemunoki", WINDOW_WIDTH, WINDOW_HEIGHT, 0);
+        if (s_window == NULL) {
+            SDL_Log("SDL_CreateWindow failed: %s", SDL_GetError());
+            nk_db_close();
+            SDL_Quit();
+            return 1;
+        }
+        s_renderer = SDL_CreateRenderer(s_window, NULL);
+        if (s_renderer == NULL) {
+            SDL_Log("SDL_CreateRenderer failed: %s", SDL_GetError());
+            SDL_DestroyWindow(s_window);
+            nk_db_close();
+            SDL_Quit();
+            return 1;
+        }
+        s_texture = SDL_CreateTexture(s_renderer, SDL_PIXELFORMAT_ARGB8888,
+                                      SDL_TEXTUREACCESS_STREAMING, WINDOW_WIDTH, WINDOW_HEIGHT);
+        if (s_texture == NULL) {
+            SDL_Log("SDL_CreateTexture failed: %s", SDL_GetError());
+            SDL_DestroyRenderer(s_renderer);
+            SDL_DestroyWindow(s_window);
+            nk_db_close();
+            SDL_Quit();
+            return 1;
+        }
     }
 
     lv_init();
@@ -234,6 +266,25 @@ int main(int argc, char *argv[]) {
     }
     nk_theme_init(s_font_data, s_font_size, NULL, 0);
 
+    if (headless_capture) {
+        nk_ui_init();
+        if (dbg_opts.fast_forward_min != 0) {
+            nk_app_state_fast_forward_ms(dbg_opts.fast_forward_min * INT64_C(60000));
+        }
+        int cap_rc = nk_pc_capture_all_ux7(dbg_opts.capture_dir, s_disp, s_capture_fb, WINDOW_WIDTH,
+                                           WINDOW_HEIGHT);
+        nk_ui_deinit();
+        nk_app_state_deinit();
+        nk_theme_deinit();
+        lv_display_delete(s_disp);
+        nk_ui_font_deinit();
+        if (s_font_data != NULL) {
+            SDL_free(s_font_data);
+        }
+        SDL_Quit();
+        return cap_rc;
+    }
+
     s_default_group = lv_group_create();
     lv_group_set_default(s_default_group);
 
@@ -248,12 +299,28 @@ int main(int argc, char *argv[]) {
 
     (void)SDL_StartTextInput(s_window);
 
-    // 初回同意・再同意が必要ならオンボーディング、同意済みなら直接ホーム画面（HM-01）を開く
-    if (nk_data_consent_needs_reagreement(NK_DATA_CONSENT_CURRENT_VERSION)) {
+    bool direct_debug = (dbg_opts.initial_state != NK_UX7_NONE || dbg_opts.open_debug_screen);
+
+    // 初回同意・再同意が必要ならオンボーディング、同意済み・デバッグ起動なら直接メイン UI を開く
+    if (!direct_debug && nk_data_consent_needs_reagreement(NK_DATA_CONSENT_CURRENT_VERSION)) {
         bool is_reagree = nk_data_consent_is_agreed();
         nk_ui_agreement_create(goto_permissions, is_reagree);
     } else {
         nk_ui_init();
+        (void)nk_app_state_check_interrupted_db(nk_db_get_data());
+        nk_app_state_refresh_battery();
+        if (dbg_opts.fast_forward_min != 0) {
+            nk_app_state_fast_forward_ms(dbg_opts.fast_forward_min * INT64_C(60000));
+        }
+        if (dbg_opts.open_debug_screen) {
+            nk_ui_open(NK_UI_DEBUG);
+        } else if (dbg_opts.initial_state != NK_UX7_NONE) {
+            nk_app_state_set_debug_state(dbg_opts.initial_state);
+            const nk_ux7_state_meta *meta = nk_ux7_state_info(dbg_opts.initial_state);
+            if (meta != NULL) {
+                nk_ui_open(meta->default_screen);
+            }
+        }
     }
 
     uint64_t last_tick = SDL_GetTicks();
@@ -261,6 +328,9 @@ int main(int argc, char *argv[]) {
     while (s_running) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
+            if (nk_ui_handle_sdl_event(&event)) {
+                continue;
+            }
             if (event.type == SDL_EVENT_QUIT) {
                 s_running = false;
             } else if (event.type == SDL_EVENT_MOUSE_WHEEL) {
@@ -290,6 +360,7 @@ int main(int argc, char *argv[]) {
     nk_ui_permissions_destroy();
     nk_ui_privacy_destroy();
     nk_ui_deinit();
+    nk_app_state_deinit();
     nk_theme_deinit();
     lv_display_delete(s_disp);
     nk_ui_font_deinit();

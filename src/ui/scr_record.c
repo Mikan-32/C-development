@@ -1,8 +1,14 @@
 /*
  * LG-01 睡眠記録（日・週）と LG-02 日別の詳細（UX-4 改訂案の図）
  */
+#include "nk_app_state.h"
+#include "nk_ux7.h"
 #include "nk_widgets.h"
+#include "quality.h"
 #include "ui_internal.h"
+
+#include <stdio.h>
+#include <string.h>
 
 #define DAYS 7
 
@@ -74,7 +80,10 @@ static void interactive_day_pager(lv_obj_t *parent, const char *text) {
         lv_obj_add_event_cb(prev, on_prev_day_clicked, LV_EVENT_CLICKED, NULL);
     }
 
-    nk_text(bar, text, NK_FS_BODY, true, NK_INK);
+    lv_obj_t *title = nk_text(
+        bar, text, (text != NULL && strlen(text) > 28) ? NK_FS_CAPTION : NK_FS_BODY, true, NK_INK);
+    lv_obj_set_flex_grow(title, 1);
+    lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
 
     lv_obj_t *next = nk_text(bar, ">", NK_FS_TITLE, true, can_next ? NK_INK : NK_CARD_2);
     if (can_next) {
@@ -86,22 +95,47 @@ static void interactive_day_pager(lv_obj_t *parent, const char *text) {
 
 /* ---------------------------------------------------------------- 日 */
 
+static void on_empty_start_night(lv_event_t *e) {
+    (void)e;
+    nk_ui_open(NK_UI_NIGHT);
+}
+
+static void on_detail_gap_reasons_clicked(lv_event_t *e) {
+    (void)e;
+    nk_open_gap_reasons_modal(nk_ui_store_selected());
+}
+
 void nk_build_record_day(lv_obj_t *page) {
     ensure_record_store();
+    nk_app_state_snapshot app;
+    nk_app_state_get(&app);
     const nk_sleep_record *rec = nk_ui_store_selected();
 
     /* 1・2 日／週の切り替えと日付 */
     nk_record_toggle(page, false);
 
-    if (rec == NULL) {
-        lv_obj_t *empty = nk_card(page);
-        nk_text(empty, "記録がまだありません", NK_FS_TITLE, true, NK_INK);
-        nk_wrap_text(empty, "最初の記録は、今夜おやすみを始めると作られます。", NK_FS_BODY, false,
-                     NK_INK_2);
+    if (rec == NULL || app.debug_state == NK_UX7_EMPTY_FIRST) {
+        nk_empty_config ecfg;
+        memset(&ecfg, 0, sizeof(ecfg));
+        ecfg.style = NK_EMPTY_CARD;
+        ecfg.title = "今夜から記録できます";
+        ecfg.body = "寝る前に「おやすみ」を押してください";
+        ecfg.action_text = "おやすみを始める";
+        ecfg.on_action = on_empty_start_night;
+        (void)nk_empty(page, &ecfg);
         return;
     }
 
     interactive_day_pager(page, rec->date_short);
+
+    if (app.debug_state == NK_UX7_EMPTY_DAY) {
+        nk_empty_config ecfg;
+        memset(&ecfg, 0, sizeof(ecfg));
+        ecfg.style = NK_EMPTY_INLINE;
+        ecfg.title = "この日の記録はありません";
+        (void)nk_empty(page, &ecfg);
+        return;
+    }
 
     /* 3 睡眠スコア */
     lv_obj_t *score = nk_card(page);
@@ -187,7 +221,10 @@ static void interactive_week_pager(lv_obj_t *parent, const char *text) {
     lv_obj_set_ext_click_area(prev, 14);
     lv_obj_add_event_cb(prev, on_prev_week_clicked, LV_EVENT_CLICKED, NULL);
 
-    nk_text(bar, text, NK_FS_BODY, true, NK_INK);
+    lv_obj_t *title = nk_text(
+        bar, text, (text != NULL && strlen(text) > 28) ? NK_FS_CAPTION : NK_FS_BODY, true, NK_INK);
+    lv_obj_set_flex_grow(title, 1);
+    lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
 
     lv_obj_t *next = nk_text(bar, ">", NK_FS_TITLE, true, can_next ? NK_INK : NK_CARD_2);
     if (can_next) {
@@ -314,13 +351,40 @@ static void score_line(lv_obj_t *card, const nk_sleep_record *const week[DAYS],
 
 void nk_build_record_week(lv_obj_t *page) {
     ensure_record_store();
+    nk_app_state_snapshot app;
+    nk_app_state_get(&app);
     const nk_sleep_record *week[DAYS];
     int indices[DAYS];
     map_week_records(week, indices);
 
+    if (app.debug_state == NK_UX7_NOT_ENOUGH_NIGHTS) {
+        /* 傾向を出すには夜が足りない（Q10）：OK の夜を 2 夜だけに絞って表示 */
+        for (int i = 0; i < DAYS; i++) {
+            if (i < 4) {
+                week[i] = NULL;
+                indices[i] = -1;
+            }
+        }
+    }
+
     /* 1・2 日／週の切り替えと期間 */
     nk_record_toggle(page, true);
     interactive_week_pager(page, nk_ui_store_week_offset() == 0 ? "10/26〜11/1" : "10/19〜10/25");
+
+    /* ST-NOT-ENOUGH-NIGHTS（Q10）：上部に 1 行で明示（オレンジ帯は使わない） */
+    int ok_preview = 0;
+    for (int i = 0; i < DAYS; i++) {
+        if (week[i] != NULL && week[i]->quality == NK_QUALITY_OK) {
+            ok_preview++;
+        }
+    }
+    if (ok_preview < 3 || app.debug_state == NK_UX7_NOT_ENOUGH_NIGHTS) {
+        nk_empty_config ecfg;
+        memset(&ecfg, 0, sizeof(ecfg));
+        ecfg.style = NK_EMPTY_INLINE;
+        ecfg.title = nk_ux7_reason_info(10)->message;
+        (void)nk_empty(page, &ecfg);
+    }
 
     /* 3 継続記録 */
     lv_obj_t *streak = nk_card(page);
@@ -328,7 +392,8 @@ void nk_build_record_week(lv_obj_t *page) {
     lv_obj_set_style_pad_column(streak, 12, 0);
     nk_text(streak, "継続記録", NK_FS_BODY, false, NK_INK_2);
     char streak_buf[24];
-    lv_snprintf(streak_buf, sizeof(streak_buf), "%d日連続", nk_ui_store_streak_days());
+    int streak_days = (app.debug_state == NK_UX7_NOT_ENOUGH_NIGHTS) ? 2 : nk_ui_store_streak_days();
+    lv_snprintf(streak_buf, sizeof(streak_buf), "%d日連続", streak_days);
     nk_text(streak, streak_buf, NK_FS_TITLE, true, NK_INK);
 
     /* 4 睡眠時間の推移（棒を押すとその日の表示へ） */
@@ -362,9 +427,7 @@ void nk_build_record_week(lv_obj_t *page) {
     lv_obj_t *avg = nk_card(page);
     if (ok_nights < 3) {
         nk_text(avg, "週の平均", NK_FS_BODY, false, NK_INK_2);
-        char need_buf[64];
-        lv_snprintf(need_buf, sizeof(need_buf), "あと %d 夜で平均が表示されます", 3 - ok_nights);
-        nk_text(avg, need_buf, NK_FS_BODY, true, NK_INK);
+        nk_wrap_text(avg, nk_ux7_reason_info(10)->message, NK_FS_BODY, true, NK_INK);
     } else {
         char avg_sleep_buf[32];
         nk_ui_format_duration(sum_sleep / ok_nights, avg_sleep_buf, sizeof(avg_sleep_buf));
@@ -385,7 +448,7 @@ void nk_build_record_week(lv_obj_t *page) {
     /* 8 週のひとこと */
     nk_advice_card(page, "週のひとこと",
                    ok_nights >= 3 ? "火曜は短めでしたが、ほかの夜は 6 時間以上眠れています。"
-                                  : "3 夜分の記録がそろうと、週の傾向が表示されます。",
+                                  : nk_ux7_reason_info(10)->message,
                    false);
 
     /* 9 日ごとの一覧（グラフ外でも数値を読めるようにする：UX-4 3章 / UX-8 7章） */
@@ -478,62 +541,114 @@ static void on_delete_night_clicked(lv_event_t *e) {
 
 void nk_build_record_detail(lv_obj_t *page) {
     ensure_record_store();
+    nk_app_state_snapshot app;
+    nk_app_state_get(&app);
     const nk_sleep_record *rec = nk_ui_store_selected();
+
+    /* デバッグで ST-INSUFFICIENT / ST-PARTIAL-GAP 表示時は、欠損・参考値レコードを優先して見せる */
+    nk_sleep_record synth;
+    if ((app.debug_state == NK_UX7_INSUFFICIENT || app.debug_state == NK_UX7_PARTIAL_GAP) &&
+        rec != NULL) {
+        const nk_sleep_record *gap_rec = nk_ui_store_get(4);
+        synth = (gap_rec != NULL) ? *gap_rec : *rec;
+        synth.quality =
+            (app.debug_state == NK_UX7_INSUFFICIENT) ? NK_QUALITY_INSUFFICIENT : NK_QUALITY_OK;
+        if (synth.gap_from_min < 0) {
+            synth.gap_from_min = 250; /* 3:10 */
+            synth.gap_to_min = 340;   /* 4:40 */
+        }
+        synth.reasons |= NK_ANALYSIS_Q04;
+        if (app.debug_state == NK_UX7_INSUFFICIENT) {
+            synth.reasons |= NK_ANALYSIS_Q07;
+            lv_snprintf(synth.score_label, sizeof(synth.score_label), "参考値");
+        }
+        rec = &synth;
+    } else if (app.debug_state == NK_UX7_FAILED && rec != NULL) {
+        synth = *rec;
+        synth.quality = NK_QUALITY_FAILED;
+        synth.score = -1;
+        synth.reasons = NK_ANALYSIS_Q03;
+        rec = &synth;
+    }
 
     /* 1 見出しと日付 */
     nk_header(page, "睡眠記録", "日別の詳細");
     if (rec == NULL) {
-        lv_obj_t *empty = nk_card(page);
-        nk_text(empty, "表示できる記録がありません", NK_FS_BODY, true, NK_INK);
+        nk_empty_config ecfg;
+        memset(&ecfg, 0, sizeof(ecfg));
+        ecfg.style = NK_EMPTY_INLINE;
+        ecfg.title = "この日の記録はありません";
+        (void)nk_empty(page, &ecfg);
         return;
     }
     interactive_day_pager(page, rec->night_span);
 
-    /* 2 分析の確かさ（先に示す） */
+    /* 2 分析の確かさ（先に示す：UX-7 日別の詳細 #1） */
     lv_obj_t *sure = nk_box(page, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(sure, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     if (rec->quality == NK_QUALITY_OK) {
         nk_pill(sure, "分析の確かさ：分析可能", NK_GOOD, true);
     } else if (rec->quality == NK_QUALITY_INSUFFICIENT) {
-        nk_pill(sure, "分析の確かさ：不足（参考値）", NK_WARN, true);
+        nk_pill(sure, "分析の確かさ：不足", NK_SERIOUS, true);
     } else {
         nk_pill(sure, "分析の確かさ：取得失敗", NK_SERIOUS, true);
     }
 
-    /* 3 スコアと内訳 */
-    lv_obj_t *score = nk_card(page);
-    lv_obj_set_style_border_width(score, 2, 0);
-    lv_obj_set_style_border_color(score, NK_SERIES, 0);
-    lv_obj_t *top = nk_box(score, LV_FLEX_FLOW_ROW);
-    nk_text(top, "睡眠スコア", NK_FS_BODY, false, NK_INK_2);
-    nk_pill(top, rec->score_label, rec->quality == NK_QUALITY_OK ? NK_GOOD : NK_WARN, false);
+    /* 2.5 状態の帯（データ不足・取得失敗・分析失敗を 1 つだけ表示：UX-7 日別の詳細 #2） */
+    nk_ui_render_top_banner(page, NK_UI_RECORD_DETAIL);
 
-    lv_obj_t *body = nk_box(score, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(body, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(body, 20, 0);
-    nk_ring(body, 84, rec->score >= 0 ? rec->score : 0);
+    /* 3 スコアと内訳（FAILED 時はスコアを出さない：AI-2 1 章） */
+    if (rec->quality != NK_QUALITY_FAILED) {
+        bool is_ref = (rec->quality == NK_QUALITY_INSUFFICIENT);
+        lv_obj_t *score = nk_card(page);
+        lv_obj_set_style_border_width(score, 2, 0);
+        lv_obj_set_style_border_color(score, is_ref ? NK_WARN : NK_SERIES, 0);
+        lv_obj_t *top = nk_box(score, LV_FLEX_FLOW_ROW);
+        nk_text(top, "睡眠スコア", NK_FS_BODY, false, NK_INK_2);
+        nk_pill(top, is_ref ? "参考値" : rec->score_label, is_ref ? NK_WARN : NK_GOOD, false);
 
-    lv_obj_t *facts = nk_box(body, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_grow(facts, 1);
+        lv_obj_t *body = nk_box(score, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(body, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
+                              LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(body, 20, 0);
+        nk_ring_styled(body, 84, rec->score >= 0 ? rec->score : 0, is_ref);
+
+        lv_obj_t *facts = nk_box(body, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_grow(facts, 1);
+        char sleep_str_top[32];
+        nk_ui_format_duration(rec->sleep_min, sleep_str_top, sizeof(sleep_str_top));
+        char line1[48];
+        lv_snprintf(line1, sizeof(line1), "睡眠時間  %s", sleep_str_top);
+        nk_text(facts, line1, NK_FS_BODY, true, NK_INK);
+
+        char line2[48];
+        if (rec->score_diff == 999 || is_ref) {
+            lv_snprintf(line2, sizeof(line2), "前日比  比較なし");
+        } else {
+            lv_snprintf(line2, sizeof(line2), "前日比  %+d点", (int)rec->score_diff);
+        }
+        nk_text(facts, line2, NK_FS_BODY, true, NK_INK);
+        breakdown(score, rec);
+    }
+
     char sleep_str[32];
     nk_ui_format_duration(rec->sleep_min, sleep_str, sizeof(sleep_str));
-    char line1[48];
-    lv_snprintf(line1, sizeof(line1), "睡眠時間  %s", sleep_str);
-    nk_text(facts, line1, NK_FS_BODY, true, NK_INK);
 
-    char line2[48];
-    if (rec->score_diff == 999) {
-        lv_snprintf(line2, sizeof(line2), "前日比  比較なし");
-    } else {
-        lv_snprintf(line2, sizeof(line2), "前日比  %+d点", (int)rec->score_diff);
-    }
-    nk_text(facts, line2, NK_FS_BODY, true, NK_INK);
-    breakdown(score, rec);
-
-    /* 4 睡眠段階の推移（イベント印＋色凡例＋欠損点線枠つき） */
+    /* 4 睡眠段階の推移（イベント印＋色凡例＋欠損斜線＋欠損の 1 行：UX-7 日別の詳細 #4・#5） */
     lv_obj_t *stages = nk_card(page);
     nk_card_title(stages, "睡眠段階の推移", "推定できる範囲のみ");
     nk_hypnogram_detail(stages, rec);
+    if (rec->gap_from_min >= 0 && rec->gap_to_min > rec->gap_from_min) {
+        lv_obj_t *gap_line = nk_box(stages, LV_FLEX_FLOW_ROW);
+        lv_obj_set_style_pad_ver(gap_line, 4, 0);
+        char q04_short[80];
+        nk_ux7_format_q04("3:10", "4:40", false, q04_short, sizeof(q04_short));
+        lv_obj_set_flex_grow(nk_wrap_text(gap_line, q04_short, NK_FS_SMALL, true, NK_INK), 1);
+        lv_obj_t *reason_link = nk_text(gap_line, "理由を見る ›", NK_FS_SMALL, true, NK_BRAND);
+        lv_obj_set_clickable(reason_link, true);
+        lv_obj_set_ext_click_area(reason_link, 12);
+        lv_obj_add_event_cb(reason_link, on_detail_gap_reasons_clicked, LV_EVENT_CLICKED, NULL);
+    }
     lv_obj_t *ev_legend = nk_box(stages, LV_FLEX_FLOW_ROW_WRAP);
     lv_obj_set_style_pad_column(ev_legend, 10, 0);
     lv_obj_set_style_pad_row(ev_legend, 4, 0);
@@ -543,7 +658,7 @@ void nk_build_record_detail(lv_obj_t *page) {
     legend_item(ev_legend, NK_LIGHT, "サウンド", false);
     legend_item(ev_legend, NK_GOOD, "カーテン", false);
     legend_item(ev_legend, NK_BRAND, "アラーム", false);
-    nk_text(stages, "横軸は時刻（1時間ごと）。取得なしは点線", NK_FS_CAPTION, false, NK_INK_3);
+    nk_text(stages, "横軸は時刻（1時間ごと）。取得なしは斜線", NK_FS_CAPTION, false, NK_INK_3);
 
     /* 5 指標の表 */
     char tib_str[32], sol_str[24], waso_str[32], eff_str[16], deep_str[32], light_str[32],
@@ -596,6 +711,19 @@ void nk_build_record_detail(lv_obj_t *page) {
     lv_obj_t *missing = nk_box(capture, LV_FLEX_FLOW_ROW);
     nk_text(missing, "取得できなかった区間", NK_FS_SMALL, false, NK_INK_2);
     nk_text(missing, rec->gap_reason, NK_FS_SMALL, true, NK_INK);
+
+    /* AI-2 3.2：ほかの理由も日別の詳細（LG-02）の取得状況にすべて並べる */
+    static const int k_detail_reason_order[] = {4, 8, 9, 7, 5, 6, 1};
+    for (size_t ri = 0; ri < sizeof(k_detail_reason_order) / sizeof(k_detail_reason_order[0]);
+         ri++) {
+        int q = k_detail_reason_order[ri];
+        const nk_ai2_reason_info *info = nk_ux7_reason_info(q);
+        if (info != NULL && (rec->reasons & info->bit) != 0) {
+            char line[160];
+            (void)snprintf(line, sizeof(line), "・%s：%s", info->code, info->message);
+            nk_wrap_text(capture, line, NK_FS_CAPTION, false, NK_INK_2);
+        }
+    }
 
     lv_obj_t *sensor = nk_box(capture, LV_FLEX_FLOW_ROW);
     nk_text(sensor, "置き方の確認  済み", NK_FS_SMALL, false, NK_INK_2);
