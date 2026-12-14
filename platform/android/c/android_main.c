@@ -5,6 +5,8 @@
 #include "android_consent.h"
 #include "android_night.h"
 #include "android_saved_report.h"
+#include "automode.h"
+#include "curtain.h"
 #include "data.h"
 #include "data_consent.h"
 #include "data_recovery.h"
@@ -259,6 +261,7 @@ int main(int argc, char *argv[]) {
     }
 
     if (database_result == NK_OK) {
+        nk_android_bridge_init_automode();
         nk_result analysis_init = nk_android_night_ui_analysis_init();
         if (analysis_init != NK_OK) {
             (void)__android_log_print(ANDROID_LOG_ERROR, NK_LOG_TAG,
@@ -354,6 +357,8 @@ cleanup:
     if (window != NULL) {
         SDL_DestroyWindow(window);
     }
+    nk_automode_deinit();
+    nk_curtain_deinit();
     nk_db_close(); /* Unbind the borrowed UI connection before closing it. */
     if (database != NULL) {
         nk_result close_result = nk_data_close(database);

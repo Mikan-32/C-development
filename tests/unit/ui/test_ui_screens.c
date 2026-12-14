@@ -4,6 +4,8 @@
  */
 // clang-format off
 #include <string.h>
+#include "automode.h"
+#include "curtain.h"
 #include "data_session.h"
 #include "lvgl.h"
 #include "nk_db.h"
@@ -49,6 +51,10 @@ static void test_back_goes_to_the_parent_screen(void) {
     nk_ui_open(NK_UI_RECORD_DETAIL);
     TEST_ASSERT_TRUE(nk_ui_back());
     TEST_ASSERT_EQUAL_INT(NK_UI_RECORD_DAY, nk_ui_current());
+
+    nk_ui_open(NK_UI_AUTOMODE_SETUP);
+    TEST_ASSERT_TRUE(nk_ui_back());
+    TEST_ASSERT_EQUAL_INT(NK_UI_BEDROOM, nk_ui_current());
 
     nk_ui_open(NK_UI_BEDROOM);
     TEST_ASSERT_TRUE(nk_ui_back());
@@ -168,6 +174,63 @@ static void test_font_scale_settings_work(void) {
     lv_refr_now(s_display);
 }
 
+static nk_automode_curtain_conn s_ui_test_conn = NK_AUTOMODE_CONN_CONNECTED;
+static bool s_ui_test_exact_alarm = true;
+
+static nk_automode_curtain_conn ui_test_get_conn(void *ud) {
+    (void)ud;
+    return s_ui_test_conn;
+}
+
+static bool ui_test_can_exact_alarm(void *ud) {
+    (void)ud;
+    return s_ui_test_exact_alarm;
+}
+
+static void test_automode_screens_all_states_draw(void) {
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_curtain_init());
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_automode_init());
+
+    nk_automode_ops ops = {0};
+    ops.get_curtain_conn = ui_test_get_conn;
+    ops.can_schedule_exact_alarm = ui_test_can_exact_alarm;
+    nk_automode_set_ops(&ops);
+
+    /* 1. 初期値オフの BR-01・BR-03 */
+    s_ui_test_conn = NK_AUTOMODE_CONN_CONNECTED;
+    s_ui_test_exact_alarm = true;
+    nk_ui_open(NK_UI_BEDROOM);
+    lv_refr_now(s_display);
+    nk_ui_open(NK_UI_AUTOMODE_SETUP);
+    lv_refr_now(s_display);
+
+    /* 2. 有効化（オン）状態の BR-01・NT-01・ST-01 */
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_automode_enable());
+    nk_ui_open(NK_UI_BEDROOM);
+    lv_refr_now(s_display);
+    nk_ui_open(NK_UI_NIGHT);
+    lv_refr_now(s_display);
+    nk_ui_open(NK_UI_SETTINGS);
+    lv_refr_now(s_display);
+
+    /* 3. スキップ予定状態の BR-01 */
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_automode_skip_next_open());
+    nk_ui_open(NK_UI_BEDROOM);
+    lv_refr_now(s_display);
+
+    /* 4. 一時停止状態の BR-01・前提不足時の BR-03 */
+    s_ui_test_conn = NK_AUTOMODE_CONN_DISCONNECTED;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_automode_refresh_readiness());
+    nk_ui_open(NK_UI_BEDROOM);
+    lv_refr_now(s_display);
+    nk_ui_open(NK_UI_AUTOMODE_SETUP);
+    lv_refr_now(s_display);
+
+    /* 後始末：オフに戻して既定 ops へ */
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_automode_disable());
+    nk_automode_set_ops(NULL);
+}
+
 int main(void) {
     lv_init();
     s_display = lv_display_create(W, H);
@@ -185,6 +248,7 @@ int main(void) {
     RUN_TEST(test_sub_modals_open_and_draw);
     RUN_TEST(test_store_loads_latest_from_sqlite_and_deletes);
     RUN_TEST(test_font_scale_settings_work);
+    RUN_TEST(test_automode_screens_all_states_draw);
     int failures = UNITY_END();
 
     nk_ui_deinit();

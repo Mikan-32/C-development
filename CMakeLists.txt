@@ -149,6 +149,7 @@ add_subdirectory(src/common)
 add_subdirectory(src/data)
 add_subdirectory(src/curtain_api)
 add_subdirectory(src/curtain)
+add_subdirectory(src/automode)
 add_subdirectory(src/analysis)
 add_subdirectory(src/app/analysis)
 add_subdirectory(src/feedback)
@@ -194,6 +195,7 @@ if(ANDROID)
         nk_data
         nk_curtain
         nk_curtain_api
+        nk_automode
         nk_session
         nk_sensing
         nk_options

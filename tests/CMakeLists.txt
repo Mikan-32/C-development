@@ -12,6 +12,7 @@ target_link_libraries(test_ui_screens PRIVATE
     nk_ui
     nk_data
     nk_curtain
+    nk_automode
     nk_unity
     nk_options
 )
@@ -70,6 +71,7 @@ add_test(
             --server "${PROJECT_SOURCE_DIR}/scripts/fake_switchbot_server.py"
 )
 set_tests_properties(curtain.fake_server PROPERTIES TIMEOUT 60)
+nk_add_core_test(test_automode unit/test_automode.c automode.unit nk_automode nk_curtain nk_data)
 nk_add_core_test(test_sensing_replay test_sensing_replay.c sensing_replay nk_replay)
 set_tests_properties(sensing_replay PROPERTIES WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 nk_add_core_test(nk_wav_reader_check unit/wav_reader_check.c wav_reader nk_replay)

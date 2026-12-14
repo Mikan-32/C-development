@@ -1,6 +1,8 @@
 /*
  * NT-01 睡眠モード、NT-02 計測中、アラームの設定（許可）（UX-6 / UX-7 準拠）
  */
+#include "automode.h"
+#include "curtain.h"
 #include "nk_app_state.h"
 #include "nk_ux7.h"
 #include "nk_widgets.h"
@@ -8,6 +10,14 @@
 
 #include <stdio.h>
 #include <string.h>
+
+static const char *night_wday_jp(int wday) {
+    static const char *const k_names[7] = {"日", "月", "火", "水", "木", "金", "土"};
+    if (wday < 0 || wday > 6) {
+        return "日";
+    }
+    return k_names[wday];
+}
 
 static void check_line(lv_obj_t *card, const char *mark, lv_color_t color, const char *text) {
     lv_obj_t *row = nk_box(card, LV_FLEX_FLOW_ROW);
@@ -61,6 +71,10 @@ static void on_open_fsi_settings_clicked(lv_event_t *e) {
 
 static void on_start_tracking_clicked(lv_event_t *e) {
     (void)e;
+    (void)nk_curtain_init();
+    (void)nk_automode_init();
+    /* ADR-0009 動作 3: 「おやすみ」で計測を始めたら、カーテンを閉める */
+    (void)nk_automode_on_sleep_start_async();
     nk_app_state_start_tracking();
     nk_ui_open(NK_UI_TRACKING);
 }
@@ -194,16 +208,39 @@ void nk_build_night(lv_obj_t *page) {
     sound_tiles(sound);
     player(sound);
 
+    (void)nk_curtain_init();
+    (void)nk_automode_init();
+    nk_automode_snapshot asnap;
+    nk_automode_get_snapshot(&asnap);
+
     /* アラーム（タップでアラーム設定へ） */
     lv_obj_t *alarm = nk_card(page);
-    nk_card_title(alarm, "アラーム", "スヌーズ 5分・3回まで ›");
+    char alarm_note[64];
+    if (asnap.enabled && asnap.next_plan.has_alarm) {
+        lv_snprintf(alarm_note, sizeof(alarm_note), "自動モードで %d:%02d にセット済み ›",
+                    asnap.next_plan.alarm_local.hour, asnap.next_plan.alarm_local.min);
+    } else {
+        lv_snprintf(alarm_note, sizeof(alarm_note), "スヌーズ 5分・3回まで ›");
+    }
+    nk_card_title(alarm, "アラーム", alarm_note);
     lv_obj_t *row = nk_box(alarm, LV_FLEX_FLOW_ROW);
     lv_obj_t *when = nk_box(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_grow(when, 1);
     lv_obj_set_flex_align(when, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
-    nk_text(when, "7:00", NK_FS_BIG + 4, true, NK_INK);
-    nk_text(when, "あした", NK_FS_BODY, false, NK_INK_2);
-    nk_switch(row, true);
+    char alarm_time[16];
+    char alarm_day[32];
+    if (asnap.next_plan.has_alarm) {
+        lv_snprintf(alarm_time, sizeof(alarm_time), "%d:%02d", asnap.next_plan.alarm_local.hour,
+                    asnap.next_plan.alarm_local.min);
+        lv_snprintf(alarm_day, sizeof(alarm_day), "次回（%s）",
+                    night_wday_jp(asnap.next_plan.alarm_local.wday));
+    } else {
+        lv_snprintf(alarm_time, sizeof(alarm_time), "7:00");
+        lv_snprintf(alarm_day, sizeof(alarm_day), "あした");
+    }
+    nk_text(when, alarm_time, NK_FS_BIG + 4, true, NK_INK);
+    nk_text(when, alarm_day, NK_FS_BODY, false, NK_INK_2);
+    nk_switch(row, asnap.enabled ? asnap.next_plan.has_alarm : true);
     nk_on_click_open(alarm, NK_UI_ALARM_SETTINGS);
 
     /* 主ボタン：計測をはじめる（NT-02 へ遷移） */
@@ -215,6 +252,10 @@ void nk_build_night(lv_obj_t *page) {
 
 static void on_wake_long_pressed(lv_event_t *e) {
     (void)e;
+    (void)nk_curtain_init();
+    (void)nk_automode_init();
+    /* ADR-0009 動作 4: アラームより前に「起きた」を押したら、その時点でカーテンを開ける */
+    (void)nk_automode_on_wake_up_async();
     nk_app_state_stop_tracking();
     nk_ui_open(NK_UI_HOME);
     nk_open_morning_summary_nt04();
@@ -223,6 +264,10 @@ static void on_wake_long_pressed(lv_event_t *e) {
 void nk_build_tracking(lv_obj_t *page) {
     nk_app_state_snapshot app;
     nk_app_state_get(&app);
+    (void)nk_curtain_init();
+    (void)nk_automode_init();
+    nk_automode_snapshot asnap;
+    nk_automode_get_snapshot(&asnap);
 
     /* 中断時は上部にオレンジの帯（「計測を再開する」ボタン付き：UX-7 ST-TRACKING-INTERRUPTED） */
     nk_ui_render_top_banner(page, NK_UI_TRACKING);
@@ -255,7 +300,14 @@ void nk_build_tracking(lv_obj_t *page) {
     }
     nk_text(center, status_line, NK_FS_TITLE, false, NK_NIGHT_INK);
 
-    nk_text(center, "6:30 に起こします", NK_FS_BODY, false, NK_NIGHT_INK);
+    char wake_line[48];
+    if (asnap.enabled && asnap.next_plan.has_alarm) {
+        (void)snprintf(wake_line, sizeof(wake_line), "%d:%02d に起こします",
+                       asnap.next_plan.alarm_local.hour, asnap.next_plan.alarm_local.min);
+    } else {
+        (void)snprintf(wake_line, sizeof(wake_line), "6:30 に起こします");
+    }
+    nk_text(center, wake_line, NK_FS_BODY, false, NK_NIGHT_INK);
 
     /* 誤操作防止のため長押しで起床（UX-6 2 章） */
     lv_obj_t *wake_btn = nk_button(center, "起きた（長押し）", false);

@@ -2,6 +2,7 @@
  * HM-01 ホーム（UX-3 / UX-7 準拠）
  * 上から、状態の帯（最優先 1 つ）、結果、助言、今夜の準備、カーテン操作の順に置く
  */
+#include "automode.h"
 #include "curtain.h"
 #include "nk_app_state.h"
 #include "nk_ux7.h"
@@ -45,12 +46,30 @@ static void on_open_gap_reasons_clicked(lv_event_t *e) {
 
 static void on_curtain_open_clicked(lv_event_t *e) {
     (void)e;
+    (void)nk_curtain_init();
+    (void)nk_automode_init();
+    nk_curtain_snapshot csnap;
+    nk_curtain_get_snapshot(&csnap);
+    if (csnap.conn_state == NK_CURTAIN_CONN_CONNECTED) {
+        (void)nk_curtain_open_async();
+    } else {
+        nk_automode_on_manual_curtain_action(false, 100);
+    }
     nk_ui_store_operate_curtain(true);
     nk_ui_refresh();
 }
 
 static void on_curtain_close_clicked(lv_event_t *e) {
     (void)e;
+    (void)nk_curtain_init();
+    (void)nk_automode_init();
+    nk_curtain_snapshot csnap;
+    nk_curtain_get_snapshot(&csnap);
+    if (csnap.conn_state == NK_CURTAIN_CONN_CONNECTED) {
+        (void)nk_curtain_close_async();
+    } else {
+        nk_automode_on_manual_curtain_action(true, 0);
+    }
     nk_ui_store_operate_curtain(false);
     nk_ui_refresh();
 }

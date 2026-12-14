@@ -14,6 +14,7 @@
 
 typedef struct {
     SDL_Mutex *lock;
+    SDL_Condition *cancel_cond;
     nk_curtain_api *api;
     char token[TOKEN_MAX];
     char secret[SECRET_MAX];
@@ -24,6 +25,9 @@ typedef struct {
     int retry1_delay_ms;
     int retry2_delay_ms;
     bool worker_busy;
+    bool manual_sched_suppressed;
+    uint32_t auto_cancel_gen;
+    nk_curtain_api_error last_api_err;
 } curtain_ctx;
 
 typedef struct {
@@ -35,6 +39,8 @@ typedef struct {
 static curtain_ctx s_ctx;
 static bool s_initialized = false;
 static nk_curtain_platform_schedule_fn s_platform_sched_fn = NULL;
+static nk_curtain_manual_action_fn s_manual_action_fn = NULL;
+static nk_curtain_conn_change_fn s_conn_change_fn = NULL;
 
 static void copy_str(char *dst, size_t dst_size, const char *src) {
     if (dst_size == 0) {
@@ -264,24 +270,42 @@ static void load_from_db_locked(void) {
 }
 
 static nk_result execute_command_with_poll(nk_curtain_api_command cmd, int target_open_pct,
-                                           bool is_auto) {
+                                           const char *log_prefix, bool cancelable,
+                                           nk_curtain_op_state *out_op_state,
+                                           nk_curtain_api_error *out_api_err) {
     char device_id[NK_CURTAIN_API_ID_MAX];
     int poll_ms = 3000;
     int timeout_ms = 45000;
+    uint32_t start_gen = 0;
     bool opening = (cmd == NK_CURTAIN_API_CMD_OPEN) ||
                    (cmd == NK_CURTAIN_API_CMD_SET_POSITION && target_open_pct >= 50);
 
+    if (out_op_state != NULL) {
+        *out_op_state = NK_CURTAIN_OP_IDLE;
+    }
+    if (out_api_err != NULL) {
+        *out_api_err = NK_CURTAIN_API_ERR_NONE;
+    }
+
     SDL_LockMutex(s_ctx.lock);
+    start_gen = s_ctx.auto_cancel_gen;
     if (s_ctx.snap.device_id[0] == '\0' || s_ctx.token[0] == '\0') {
         s_ctx.snap.conn_state = NK_CURTAIN_CONN_DISCONNECTED;
         s_ctx.snap.op_state = NK_CURTAIN_OP_FAILED;
         s_ctx.snap.last_api_error = NK_CURTAIN_API_ERR_AUTH;
+        s_ctx.last_api_err = NK_CURTAIN_API_ERR_AUTH;
         s_ctx.snap.failure_unseen = true;
         copy_str(s_ctx.snap.status_message, sizeof(s_ctx.snap.status_message),
                  "カーテンが未接続です。接続設定を確認してください");
         nk_curtain_conn_state c = s_ctx.snap.conn_state;
         SDL_UnlockMutex(s_ctx.lock);
         emit_curtain_event(NK_CURTAIN_OP_FAILED, c);
+        if (out_op_state != NULL) {
+            *out_op_state = NK_CURTAIN_OP_FAILED;
+        }
+        if (out_api_err != NULL) {
+            *out_api_err = NK_CURTAIN_API_ERR_AUTH;
+        }
         return NK_ERROR_PERMISSION_REQUIRED;
     }
 
@@ -308,6 +332,17 @@ static nk_result execute_command_with_poll(nk_curtain_api_command cmd, int targe
         format_api_failure_msg(api_err, opening, err_msg, sizeof(err_msg));
 
         SDL_LockMutex(s_ctx.lock);
+        s_ctx.last_api_err = api_err;
+        if (cancelable && s_ctx.auto_cancel_gen != start_gen) {
+            SDL_UnlockMutex(s_ctx.lock);
+            if (out_op_state != NULL) {
+                *out_op_state = NK_CURTAIN_OP_IDLE;
+            }
+            if (out_api_err != NULL) {
+                *out_api_err = NK_CURTAIN_API_ERR_NONE;
+            }
+            return NK_ERROR_NOT_RUNNING;
+        }
         s_ctx.snap.op_state = NK_CURTAIN_OP_FAILED;
         s_ctx.snap.last_api_error = api_err;
         s_ctx.snap.failure_unseen = true;
@@ -319,11 +354,22 @@ static nk_result execute_command_with_poll(nk_curtain_api_command cmd, int targe
         nk_curtain_conn_state conn_fail = s_ctx.snap.conn_state;
         SDL_UnlockMutex(s_ctx.lock);
         emit_curtain_event(NK_CURTAIN_OP_FAILED, conn_fail);
+        if (out_op_state != NULL) {
+            *out_op_state = NK_CURTAIN_OP_FAILED;
+        }
+        if (out_api_err != NULL) {
+            *out_api_err = api_err;
+        }
         return send_rc;
     }
 
     /* 2. 命令受付完了 -> 実際の動作をポーリング確認（3秒おき・最大45秒） */
     SDL_LockMutex(s_ctx.lock);
+    s_ctx.last_api_err = NK_CURTAIN_API_ERR_NONE;
+    if (cancelable && s_ctx.auto_cancel_gen != start_gen) {
+        SDL_UnlockMutex(s_ctx.lock);
+        return NK_ERROR_NOT_RUNNING;
+    }
     s_ctx.snap.conn_state = NK_CURTAIN_CONN_CONNECTED;
     s_ctx.snap.command_accepted = true;
     copy_str(s_ctx.snap.status_message, sizeof(s_ctx.snap.status_message), "動いています");
@@ -333,7 +379,19 @@ static nk_result execute_command_with_poll(nk_curtain_api_command cmd, int targe
     int elapsed_ms = 0;
     while (elapsed_ms <= timeout_ms) {
         if (elapsed_ms > 0) {
-            SDL_Delay((Uint32)poll_ms);
+            if (cancelable && s_ctx.cancel_cond != NULL) {
+                SDL_LockMutex(s_ctx.lock);
+                if (s_ctx.auto_cancel_gen == start_gen) {
+                    (void)SDL_WaitConditionTimeout(s_ctx.cancel_cond, s_ctx.lock, (Sint32)poll_ms);
+                }
+                bool cancelled = (s_ctx.auto_cancel_gen != start_gen);
+                SDL_UnlockMutex(s_ctx.lock);
+                if (cancelled) {
+                    return NK_ERROR_NOT_RUNNING;
+                }
+            } else {
+                SDL_Delay((Uint32)poll_ms);
+            }
         }
 
         nk_curtain_api_status st;
@@ -344,6 +402,10 @@ static nk_result execute_command_with_poll(nk_curtain_api_command cmd, int targe
                 diff = -diff;
             }
             SDL_LockMutex(s_ctx.lock);
+            if (cancelable && s_ctx.auto_cancel_gen != start_gen) {
+                SDL_UnlockMutex(s_ctx.lock);
+                return NK_ERROR_NOT_RUNNING;
+            }
             int prev_pct = s_ctx.snap.open_pct;
             s_ctx.snap.open_pct = st.open_pct;
             format_hhmm_now(s_ctx.snap.last_checked_time);
@@ -361,11 +423,14 @@ static nk_result execute_command_with_poll(nk_curtain_api_command cmd, int targe
                 copy_str(s_ctx.snap.status_message, sizeof(s_ctx.snap.status_message), ok_msg);
 
                 char log_msg[96];
-                (void)snprintf(log_msg, sizeof(log_msg), "%s%s（確認済み）",
-                               is_auto ? "予約で" : "手動で", done_word);
+                const char *prefix = (log_prefix != NULL) ? log_prefix : "手動で";
+                (void)snprintf(log_msg, sizeof(log_msg), "%s%s（確認済み）", prefix, done_word);
                 push_log_locked(log_msg, false);
                 SDL_UnlockMutex(s_ctx.lock);
                 emit_curtain_event(NK_CURTAIN_OP_CONFIRMED, NK_CURTAIN_CONN_CONNECTED);
+                if (out_op_state != NULL) {
+                    *out_op_state = NK_CURTAIN_OP_CONFIRMED;
+                }
                 return NK_OK;
             }
             SDL_UnlockMutex(s_ctx.lock);
@@ -379,6 +444,10 @@ static nk_result execute_command_with_poll(nk_curtain_api_command cmd, int targe
 
     /* 45秒以内に動いたか確認できなければ「未確認」（決して成功扱いしない） */
     SDL_LockMutex(s_ctx.lock);
+    if (cancelable && s_ctx.auto_cancel_gen != start_gen) {
+        SDL_UnlockMutex(s_ctx.lock);
+        return NK_ERROR_NOT_RUNNING;
+    }
     s_ctx.snap.op_state = NK_CURTAIN_OP_UNCONFIRMED;
     s_ctx.snap.failure_unseen = true;
     const char *unconf_msg = opening ? "開ける命令は届きましたが、動いたか確認できませんでした"
@@ -388,6 +457,9 @@ static nk_result execute_command_with_poll(nk_curtain_api_command cmd, int targe
     nk_curtain_conn_state conn_unconf = s_ctx.snap.conn_state;
     SDL_UnlockMutex(s_ctx.lock);
     emit_curtain_event(NK_CURTAIN_OP_UNCONFIRMED, conn_unconf);
+    if (out_op_state != NULL) {
+        *out_op_state = NK_CURTAIN_OP_UNCONFIRMED;
+    }
     return NK_ERROR_IO;
 }
 
@@ -404,11 +476,14 @@ static int SDLCALL curtain_worker_thread(void *userdata) {
         SDL_UnlockMutex(s_ctx.lock);
 
         int nudge_pct = (orig_pct <= 85) ? (orig_pct + 10) : (orig_pct - 10);
-        if (execute_command_with_poll(NK_CURTAIN_API_CMD_SET_POSITION, nudge_pct, false) == NK_OK) {
-            (void)execute_command_with_poll(NK_CURTAIN_API_CMD_SET_POSITION, orig_pct, false);
+        if (execute_command_with_poll(NK_CURTAIN_API_CMD_SET_POSITION, nudge_pct, "試し操作で",
+                                      false, NULL, NULL) == NK_OK) {
+            (void)execute_command_with_poll(NK_CURTAIN_API_CMD_SET_POSITION, orig_pct, "試し操作で",
+                                            false, NULL, NULL);
         }
     } else {
-        (void)execute_command_with_poll(job->cmd, job->target_open_pct, false);
+        (void)execute_command_with_poll(job->cmd, job->target_open_pct, "手動で", false, NULL,
+                                        NULL);
     }
 
     free(job);
@@ -450,8 +525,75 @@ static nk_result launch_worker(nk_curtain_api_command cmd, int target_open_pct, 
     return NK_OK;
 }
 
+static void notify_manual_action(nk_curtain_api_command cmd, int target_open_pct) {
+    nk_curtain_cancel_auto();
+    nk_curtain_manual_action_fn fn = s_manual_action_fn;
+    if (fn != NULL) {
+        fn(cmd, target_open_pct);
+    }
+}
+
+static void notify_conn_change(nk_curtain_conn_state state) {
+    nk_curtain_conn_change_fn fn = s_conn_change_fn;
+    if (fn != NULL) {
+        fn(state);
+    }
+}
+
 void nk_curtain_set_platform_scheduler(nk_curtain_platform_schedule_fn fn) {
     s_platform_sched_fn = fn;
+}
+
+void nk_curtain_set_manual_action_callback(nk_curtain_manual_action_fn fn) {
+    s_manual_action_fn = fn;
+}
+
+void nk_curtain_set_conn_change_callback(nk_curtain_conn_change_fn fn) {
+    s_conn_change_fn = fn;
+}
+
+void nk_curtain_set_manual_schedule_suppressed(bool suppressed) {
+    if (!s_initialized) {
+        return;
+    }
+    nk_curtain_schedule sched;
+    SDL_LockMutex(s_ctx.lock);
+    s_ctx.manual_sched_suppressed = suppressed;
+    sched = s_ctx.snap.schedule;
+    SDL_UnlockMutex(s_ctx.lock);
+
+    if (s_platform_sched_fn != NULL) {
+        if (suppressed) {
+            nk_curtain_schedule disabled_sched = sched;
+            disabled_sched.open_enabled = false;
+            disabled_sched.close_enabled = false;
+            s_platform_sched_fn(&disabled_sched);
+        } else {
+            s_platform_sched_fn(&sched);
+        }
+    }
+}
+
+bool nk_curtain_is_manual_schedule_suppressed(void) {
+    if (!s_initialized) {
+        return false;
+    }
+    SDL_LockMutex(s_ctx.lock);
+    bool suppressed = s_ctx.manual_sched_suppressed;
+    SDL_UnlockMutex(s_ctx.lock);
+    return suppressed;
+}
+
+void nk_curtain_cancel_auto(void) {
+    if (!s_initialized || s_ctx.lock == NULL) {
+        return;
+    }
+    SDL_LockMutex(s_ctx.lock);
+    s_ctx.auto_cancel_gen++;
+    if (s_ctx.cancel_cond != NULL) {
+        SDL_BroadcastCondition(s_ctx.cancel_cond);
+    }
+    SDL_UnlockMutex(s_ctx.lock);
 }
 
 nk_result nk_curtain_init(void) {
@@ -463,8 +605,16 @@ nk_result nk_curtain_init(void) {
     if (s_ctx.lock == NULL) {
         return NK_ERROR_MEMORY;
     }
+    s_ctx.cancel_cond = SDL_CreateCondition();
+    if (s_ctx.cancel_cond == NULL) {
+        SDL_DestroyMutex(s_ctx.lock);
+        s_ctx.lock = NULL;
+        return NK_ERROR_MEMORY;
+    }
     nk_result rc = nk_curtain_api_create(&s_ctx.api);
     if (rc != NK_OK) {
+        SDL_DestroyCondition(s_ctx.cancel_cond);
+        s_ctx.cancel_cond = NULL;
         SDL_DestroyMutex(s_ctx.lock);
         s_ctx.lock = NULL;
         return rc;
@@ -492,7 +642,7 @@ nk_result nk_curtain_init(void) {
     load_from_db_locked();
     s_initialized = true;
 
-    if (s_platform_sched_fn != NULL) {
+    if (s_platform_sched_fn != NULL && !s_ctx.manual_sched_suppressed) {
         s_platform_sched_fn(&s_ctx.snap.schedule);
     }
     return NK_OK;
@@ -522,6 +672,10 @@ void nk_curtain_deinit(void) {
     }
     nk_curtain_api_destroy(s_ctx.api);
     s_ctx.api = NULL;
+    if (s_ctx.cancel_cond != NULL) {
+        SDL_DestroyCondition(s_ctx.cancel_cond);
+        s_ctx.cancel_cond = NULL;
+    }
     if (s_ctx.lock != NULL) {
         SDL_DestroyMutex(s_ctx.lock);
         s_ctx.lock = NULL;
@@ -591,6 +745,7 @@ nk_result nk_curtain_connect(const char *token, const char *secret,
     SDL_LockMutex(s_ctx.lock);
     if (rc != NK_OK) {
         nk_curtain_api_error err = nk_curtain_api_last_error(s_ctx.api);
+        s_ctx.last_api_err = err;
         s_ctx.snap.last_api_error = err;
         s_ctx.snap.failure_unseen = true;
         s_ctx.snap.conn_state = (err == NK_CURTAIN_API_ERR_NETWORK) ? NK_CURTAIN_CONN_OFFLINE
@@ -601,11 +756,13 @@ nk_result nk_curtain_connect(const char *token, const char *secret,
         nk_curtain_op_state fail_op = s_ctx.snap.op_state;
         SDL_UnlockMutex(s_ctx.lock);
         emit_curtain_event(fail_op, fail_conn);
+        notify_conn_change(fail_conn);
         return rc;
     }
 
     if (count == 0) {
         s_ctx.snap.conn_state = NK_CURTAIN_CONN_DISCONNECTED;
+        s_ctx.last_api_err = NK_CURTAIN_API_ERR_DEVICE;
         s_ctx.snap.last_api_error = NK_CURTAIN_API_ERR_DEVICE;
         s_ctx.snap.failure_unseen = true;
         copy_str(s_ctx.snap.status_message, sizeof(s_ctx.snap.status_message),
@@ -614,6 +771,7 @@ nk_result nk_curtain_connect(const char *token, const char *secret,
         SDL_UnlockMutex(s_ctx.lock);
         emit_curtain_event(zero_op, NK_CURTAIN_CONN_DISCONNECTED);
         *out_count = 0;
+        notify_conn_change(NK_CURTAIN_CONN_DISCONNECTED);
         return NK_ERROR_FORMAT;
     }
 
@@ -621,6 +779,7 @@ nk_result nk_curtain_connect(const char *token, const char *secret,
     copy_str(s_ctx.snap.device_id, sizeof(s_ctx.snap.device_id), out_devices[0].device_id);
     copy_str(s_ctx.snap.device_name, sizeof(s_ctx.snap.device_name), out_devices[0].device_name);
     s_ctx.snap.conn_state = NK_CURTAIN_CONN_CONNECTED;
+    s_ctx.last_api_err = NK_CURTAIN_API_ERR_NONE;
     s_ctx.snap.last_api_error = NK_CURTAIN_API_ERR_NONE;
     s_ctx.snap.failure_unseen = false;
     copy_str(s_ctx.snap.status_message, sizeof(s_ctx.snap.status_message),
@@ -631,6 +790,7 @@ nk_result nk_curtain_connect(const char *token, const char *secret,
     emit_curtain_event(ok_op, NK_CURTAIN_CONN_CONNECTED);
 
     *out_count = count;
+    notify_conn_change(NK_CURTAIN_CONN_CONNECTED);
     (void)nk_curtain_refresh_status();
     return NK_OK;
 }
@@ -646,6 +806,7 @@ nk_result nk_curtain_select_device(const char *device_id, const char *device_nam
     s_ctx.snap.conn_state = NK_CURTAIN_CONN_CONNECTED;
     save_to_db_locked();
     SDL_UnlockMutex(s_ctx.lock);
+    notify_conn_change(NK_CURTAIN_CONN_CONNECTED);
     return nk_curtain_refresh_status();
 }
 
@@ -662,6 +823,7 @@ nk_result nk_curtain_disconnect(void) {
     copy_str(s_ctx.snap.masked_secret, sizeof(s_ctx.snap.masked_secret), "未設定");
     s_ctx.snap.conn_state = NK_CURTAIN_CONN_DISCONNECTED;
     s_ctx.snap.op_state = NK_CURTAIN_OP_IDLE;
+    s_ctx.last_api_err = NK_CURTAIN_API_ERR_NONE;
     s_ctx.snap.last_api_error = NK_CURTAIN_API_ERR_NONE;
     s_ctx.snap.failure_unseen = false;
     s_ctx.snap.status_message[0] = '\0';
@@ -669,6 +831,7 @@ nk_result nk_curtain_disconnect(void) {
     save_to_db_locked();
     SDL_UnlockMutex(s_ctx.lock);
     emit_curtain_event(NK_CURTAIN_OP_IDLE, NK_CURTAIN_CONN_DISCONNECTED);
+    notify_conn_change(NK_CURTAIN_CONN_DISCONNECTED);
     return NK_OK;
 }
 
@@ -717,6 +880,7 @@ nk_result nk_curtain_refresh_status(void) {
     if (rc == NK_OK) {
         s_ctx.snap.open_pct = st.open_pct;
         s_ctx.snap.conn_state = NK_CURTAIN_CONN_CONNECTED;
+        s_ctx.last_api_err = NK_CURTAIN_API_ERR_NONE;
         s_ctx.snap.last_api_error = NK_CURTAIN_API_ERR_NONE;
         format_hhmm_now(s_ctx.snap.last_checked_time);
         if (s_ctx.snap.op_state == NK_CURTAIN_OP_UNCONFIRMED && !st.moving) {
@@ -737,6 +901,7 @@ nk_result nk_curtain_refresh_status(void) {
         }
     } else {
         nk_curtain_api_error err = nk_curtain_api_last_error(s_ctx.api);
+        s_ctx.last_api_err = err;
         s_ctx.snap.last_api_error = err;
         s_ctx.snap.failure_unseen = true;
         s_ctx.snap.conn_state = (err == NK_CURTAIN_API_ERR_AUTH) ? NK_CURTAIN_CONN_DISCONNECTED
@@ -746,6 +911,7 @@ nk_result nk_curtain_refresh_status(void) {
     nk_curtain_conn_state next_conn = s_ctx.snap.conn_state;
     SDL_UnlockMutex(s_ctx.lock);
     emit_curtain_event(next_op, next_conn);
+    notify_conn_change(next_conn);
     return rc;
 }
 
@@ -753,21 +919,26 @@ nk_result nk_curtain_open_sync(void) {
     if (!s_initialized) {
         return NK_ERROR_NOT_RUNNING;
     }
-    return execute_command_with_poll(NK_CURTAIN_API_CMD_OPEN, 100, false);
+    notify_manual_action(NK_CURTAIN_API_CMD_OPEN, 100);
+    return execute_command_with_poll(NK_CURTAIN_API_CMD_OPEN, 100, "手動で", false, NULL, NULL);
 }
 
 nk_result nk_curtain_close_sync(void) {
     if (!s_initialized) {
         return NK_ERROR_NOT_RUNNING;
     }
-    return execute_command_with_poll(NK_CURTAIN_API_CMD_CLOSE, 0, false);
+    notify_manual_action(NK_CURTAIN_API_CMD_CLOSE, 0);
+    return execute_command_with_poll(NK_CURTAIN_API_CMD_CLOSE, 0, "手動で", false, NULL, NULL);
 }
 
 nk_result nk_curtain_set_position_sync(int open_pct) {
     if (!s_initialized) {
         return NK_ERROR_NOT_RUNNING;
     }
-    return execute_command_with_poll(NK_CURTAIN_API_CMD_SET_POSITION, clamp_pct(open_pct), false);
+    int pct = clamp_pct(open_pct);
+    notify_manual_action(NK_CURTAIN_API_CMD_SET_POSITION, pct);
+    return execute_command_with_poll(NK_CURTAIN_API_CMD_SET_POSITION, pct, "手動で", false, NULL,
+                                     NULL);
 }
 
 nk_result nk_curtain_test_nudge_sync(void) {
@@ -780,23 +951,38 @@ nk_result nk_curtain_test_nudge_sync(void) {
     SDL_UnlockMutex(s_ctx.lock);
 
     int nudge_pct = (orig_pct <= 85) ? (orig_pct + 10) : (orig_pct - 10);
-    nk_result rc = execute_command_with_poll(NK_CURTAIN_API_CMD_SET_POSITION, nudge_pct, false);
+    nk_result rc = execute_command_with_poll(NK_CURTAIN_API_CMD_SET_POSITION, nudge_pct,
+                                             "試し操作で", false, NULL, NULL);
     if (rc != NK_OK) {
         return rc;
     }
-    return execute_command_with_poll(NK_CURTAIN_API_CMD_SET_POSITION, orig_pct, false);
+    return execute_command_with_poll(NK_CURTAIN_API_CMD_SET_POSITION, orig_pct, "試し操作で", false,
+                                     NULL, NULL);
 }
 
 nk_result nk_curtain_open_async(void) {
+    if (!s_initialized) {
+        return NK_ERROR_NOT_RUNNING;
+    }
+    notify_manual_action(NK_CURTAIN_API_CMD_OPEN, 100);
     return launch_worker(NK_CURTAIN_API_CMD_OPEN, 100, false);
 }
 
 nk_result nk_curtain_close_async(void) {
+    if (!s_initialized) {
+        return NK_ERROR_NOT_RUNNING;
+    }
+    notify_manual_action(NK_CURTAIN_API_CMD_CLOSE, 0);
     return launch_worker(NK_CURTAIN_API_CMD_CLOSE, 0, false);
 }
 
 nk_result nk_curtain_set_position_async(int open_pct) {
-    return launch_worker(NK_CURTAIN_API_CMD_SET_POSITION, clamp_pct(open_pct), false);
+    if (!s_initialized) {
+        return NK_ERROR_NOT_RUNNING;
+    }
+    int pct = clamp_pct(open_pct);
+    notify_manual_action(NK_CURTAIN_API_CMD_SET_POSITION, pct);
+    return launch_worker(NK_CURTAIN_API_CMD_SET_POSITION, pct, false);
 }
 
 nk_result nk_curtain_test_nudge_async(void) {
@@ -807,12 +993,14 @@ nk_result nk_curtain_set_schedule(const nk_curtain_schedule *sched) {
     if (!s_initialized || sched == NULL) {
         return NK_ERROR_ARGUMENT;
     }
+    bool suppressed = false;
     SDL_LockMutex(s_ctx.lock);
     s_ctx.snap.schedule = *sched;
+    suppressed = s_ctx.manual_sched_suppressed;
     save_to_db_locked();
     SDL_UnlockMutex(s_ctx.lock);
 
-    if (s_platform_sched_fn != NULL) {
+    if (s_platform_sched_fn != NULL && !suppressed) {
         s_platform_sched_fn(sched);
     }
     return NK_OK;
@@ -826,12 +1014,19 @@ nk_result nk_curtain_execute_scheduled(bool open_action, bool is_weekday) {
     nk_curtain_schedule sched;
     int r1 = 15000;
     int r2 = 60000;
+    bool suppressed = false;
+    uint32_t start_gen = 0;
     SDL_LockMutex(s_ctx.lock);
     sched = s_ctx.snap.schedule;
     r1 = s_ctx.retry1_delay_ms;
     r2 = s_ctx.retry2_delay_ms;
+    suppressed = s_ctx.manual_sched_suppressed;
+    start_gen = s_ctx.auto_cancel_gen;
     SDL_UnlockMutex(s_ctx.lock);
 
+    if (suppressed) {
+        return NK_OK;
+    }
     if (open_action && !sched.open_enabled) {
         return NK_OK;
     }
@@ -850,14 +1045,69 @@ nk_result nk_curtain_execute_scheduled(bool open_action, bool is_weekday) {
     nk_result last_rc = NK_ERROR_IO;
     for (int attempt = 0; attempt < 3; attempt++) {
         if (delays[attempt] > 0) {
-            SDL_Delay((Uint32)delays[attempt]);
+            SDL_LockMutex(s_ctx.lock);
+            if (s_ctx.auto_cancel_gen == start_gen && s_ctx.cancel_cond != NULL) {
+                (void)SDL_WaitConditionTimeout(s_ctx.cancel_cond, s_ctx.lock,
+                                               (Sint32)delays[attempt]);
+            }
+            bool cancelled = (s_ctx.auto_cancel_gen != start_gen);
+            SDL_UnlockMutex(s_ctx.lock);
+            if (cancelled) {
+                return NK_ERROR_NOT_RUNNING;
+            }
         }
-        last_rc = execute_command_with_poll(cmd, target, true);
-        if (last_rc == NK_OK) {
-            return NK_OK;
+        last_rc = execute_command_with_poll(cmd, target, "予約で", true, NULL, NULL);
+        if (last_rc == NK_OK || last_rc == NK_ERROR_NOT_RUNNING) {
+            return last_rc;
         }
     }
     return last_rc;
+}
+
+nk_result nk_curtain_open_quiet_once(const char *log_prefix, nk_curtain_op_state *out_op_state,
+                                     nk_curtain_api_error *out_api_err) {
+    if (!s_initialized) {
+        if (out_op_state != NULL) {
+            *out_op_state = NK_CURTAIN_OP_FAILED;
+        }
+        return NK_ERROR_NOT_RUNNING;
+    }
+    /* ADR-0006 & ADR-0009: setPosition (0,1,0) で静音モード全開を実行する */
+    return execute_command_with_poll(NK_CURTAIN_API_CMD_SET_POSITION, 100,
+                                     log_prefix != NULL ? log_prefix : "自動で", true, out_op_state,
+                                     out_api_err);
+}
+
+nk_result nk_curtain_close_auto_once(const char *log_prefix, nk_curtain_op_state *out_op_state,
+                                     nk_curtain_api_error *out_api_err) {
+    if (!s_initialized) {
+        if (out_op_state != NULL) {
+            *out_op_state = NK_CURTAIN_OP_FAILED;
+        }
+        return NK_ERROR_NOT_RUNNING;
+    }
+    return execute_command_with_poll(NK_CURTAIN_API_CMD_CLOSE, 0,
+                                     log_prefix != NULL ? log_prefix : "おやすみで", true,
+                                     out_op_state, out_api_err);
+}
+
+nk_curtain_api_error nk_curtain_last_api_error(void) {
+    if (!s_initialized || s_ctx.lock == NULL) {
+        return NK_CURTAIN_API_ERR_NONE;
+    }
+    SDL_LockMutex(s_ctx.lock);
+    nk_curtain_api_error err = s_ctx.last_api_err;
+    SDL_UnlockMutex(s_ctx.lock);
+    return err;
+}
+
+void nk_curtain_append_log(const char *message, bool is_error) {
+    if (!s_initialized || message == NULL || message[0] == '\0') {
+        return;
+    }
+    SDL_LockMutex(s_ctx.lock);
+    push_log_locked(message, is_error);
+    SDL_UnlockMutex(s_ctx.lock);
 }
 
 int64_t nk_curtain_next_trigger_ms(int hour, int minute, nk_curtain_repeat_rule repeat,
