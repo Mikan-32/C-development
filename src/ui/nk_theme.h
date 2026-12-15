@@ -45,7 +45,15 @@ void nk_theme_set_font_scale(nk_font_scale scale);
 nk_font_scale nk_theme_get_font_scale(void);
 int32_t nk_theme_scale_px(int32_t base_px);
 
+/* 画面密度に応じた UI 表示倍率（既定は 1.0f。Android では実機幅 / 390.0f を設定する） */
+void nk_theme_set_ui_scale(float scale);
+float nk_theme_get_ui_scale(void);
+int32_t nk_px(int32_t dp);
+
 /* px の大きさのフォント（初めて使う大きさのときに作る） */
 const lv_font_t *nk_font(int32_t px, bool bold);
+
+/* LV_SYMBOL_* 用の記号フォント（ui_scale に応じて最適な組み込みサイズを返す） */
+const lv_font_t *nk_symbol_font(int32_t dp);
 
 #endif /* NK_THEME_H */

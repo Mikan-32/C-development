@@ -70,6 +70,19 @@ typedef struct nk_app_state_snapshot {
     nk_curtain_api_error debug_curtain_err;
 } nk_app_state_snapshot;
 
+/* プラットフォーム層フック（Android 等で OS 権限・設定・夜間計測・分析を接続する） */
+typedef struct nk_app_platform_ops {
+    void *userdata;
+    void (*request_mic_permission)(void *userdata);
+    void (*request_notif_permission)(void *userdata);
+    void (*open_system_settings)(const char *page_name, void *userdata);
+    bool (*start_tracking)(void *userdata);
+    void (*stop_tracking)(void *userdata);
+    void (*retry_analysis)(void *userdata);
+} nk_app_platform_ops;
+
+void nk_app_state_set_platform_ops(const nk_app_platform_ops *ops);
+
 /* 初期化・リセット */
 void nk_app_state_init(void);
 void nk_app_state_deinit(void);
@@ -93,6 +106,8 @@ void nk_app_state_open_system_settings(const char *page_name);
 
 /* 計測の開始・中断検出（DB 復旧）・再開・終了 */
 bool nk_app_state_check_interrupted_db(nk_data *db);
+void nk_app_state_apply_interruption_times(int64_t session_id, int64_t gap_start_ms,
+                                           int64_t gap_end_ms);
 void nk_app_state_start_tracking(void);
 void nk_app_state_mark_tracking_interrupted(const char *gap_text);
 void nk_app_state_resume_tracking(void);

@@ -30,6 +30,76 @@ static struct {
     nk_ui_screen current;
 } s_ui;
 
+static int32_t s_safe_top = 0;
+static int32_t s_safe_bottom = 0;
+static int32_t s_safe_left = 0;
+static int32_t s_safe_right = 0;
+static nk_ui_text_input_cb s_text_input_cb = NULL;
+static void *s_text_input_ud = NULL;
+static bool s_text_input_active = false;
+
+static void apply_safe_insets(void) {
+    if (s_ui.root != NULL) {
+        bool hide_bar = (s_ui.current == NK_UI_TRACKING);
+        lv_obj_set_style_pad_top(s_ui.root, s_safe_top, 0);
+        lv_obj_set_style_pad_left(s_ui.root, s_safe_left, 0);
+        lv_obj_set_style_pad_right(s_ui.root, s_safe_right, 0);
+        lv_obj_set_style_pad_bottom(s_ui.root, hide_bar ? s_safe_bottom : 0, 0);
+    }
+    if (s_ui.tabbar != NULL) {
+        lv_obj_set_height(s_ui.tabbar, nk_px(TAB_H) + s_safe_bottom);
+        lv_obj_set_style_pad_bottom(s_ui.tabbar, s_safe_bottom, 0);
+    }
+}
+
+void nk_ui_set_safe_insets(int32_t top_px, int32_t bottom_px, int32_t left_px, int32_t right_px) {
+    s_safe_top = top_px > 0 ? top_px : 0;
+    s_safe_bottom = bottom_px > 0 ? bottom_px : 0;
+    s_safe_left = left_px > 0 ? left_px : 0;
+    s_safe_right = right_px > 0 ? right_px : 0;
+    apply_safe_insets();
+}
+
+void nk_ui_get_safe_insets(int32_t *top_px, int32_t *bottom_px, int32_t *left_px,
+                           int32_t *right_px) {
+    if (top_px != NULL) {
+        *top_px = s_safe_top;
+    }
+    if (bottom_px != NULL) {
+        *bottom_px = s_safe_bottom;
+    }
+    if (left_px != NULL) {
+        *left_px = s_safe_left;
+    }
+    if (right_px != NULL) {
+        *right_px = s_safe_right;
+    }
+}
+
+void nk_ui_set_text_input_handler(nk_ui_text_input_cb cb, void *userdata) {
+    s_text_input_cb = cb;
+    s_text_input_ud = userdata;
+    s_text_input_active = false;
+}
+
+void nk_ui_notify_text_input(bool active) {
+    if (s_text_input_active == active && !active) {
+        return;
+    }
+    s_text_input_active = active;
+    if (s_text_input_cb != NULL) {
+        s_text_input_cb(active, s_text_input_ud);
+    }
+}
+
+int32_t nk_card_inner_w(void) {
+    lv_display_t *disp = lv_display_get_default();
+    int32_t hor = disp != NULL ? lv_display_get_horizontal_resolution(disp) : nk_px(NK_SCREEN_W);
+    int32_t inner =
+        hor - s_safe_left - s_safe_right - 2 * nk_px(NK_PAGE_PAD) - 2 * nk_px(NK_CARD_PAD);
+    return inner > nk_px(160) ? inner : nk_px(NK_CARD_INNER_W);
+}
+
 /* 寝床に入った 23:20 から順に。合計 7 時間 32 分（覚醒 54 分、深い眠り 72 分） */
 const nk_segment nk_demo_segments[] = {
     {NK_STAGE_WAKE, 28}, {NK_STAGE_LIGHT, 20}, {NK_STAGE_DEEP, 40}, {NK_STAGE_LIGHT, 40},
@@ -80,6 +150,7 @@ static void update_tabs(void) {
     if (s_ui.root != NULL) {
         lv_obj_set_style_bg_color(s_ui.root, hide_bar ? NK_NIGHT : NK_BG, 0);
     }
+    apply_safe_insets();
     for (int i = 0; i < TAB_COUNT; i++) {
         bool on = i == active;
         lv_obj_set_hidden(s_ui.tab_marks[i], !on);
@@ -108,6 +179,7 @@ void nk_ui_open(nk_ui_screen screen) {
     if ((int)screen < 0 || (int)screen >= (int)NK_UI_SCREEN_COUNT || s_ui.page == NULL) {
         return;
     }
+    nk_ui_notify_text_input(false);
     nk_modal_close();
     build_screen(screen, 0);
 }
@@ -121,6 +193,10 @@ void nk_ui_refresh(void) {
         y = 0;
     }
     build_screen(s_ui.current, y);
+}
+
+void nk_ui_reload_store(void) {
+    nk_ui_store_init();
 }
 
 bool nk_ui_handle_sdl_event(const void *sdl_event) {
@@ -146,6 +222,10 @@ nk_ui_screen nk_ui_current(void) {
 }
 
 bool nk_ui_back(void) {
+    nk_ui_notify_text_input(false);
+    if (nk_settings_close_modals()) {
+        return true;
+    }
     if (nk_modal_is_open()) {
         nk_modal_close();
         return true;
@@ -206,19 +286,20 @@ void nk_on_click_open(lv_obj_t *obj, nk_ui_screen screen) {
 static void build_tabbar(lv_obj_t *root) {
     lv_obj_t *bar = nk_box(root, LV_FLEX_FLOW_ROW);
     s_ui.tabbar = bar;
-    lv_obj_set_height(bar, TAB_H);
+    lv_obj_set_height(bar, nk_px(TAB_H) + s_safe_bottom);
     lv_obj_set_style_pad_column(bar, 0, 0);
+    lv_obj_set_style_pad_bottom(bar, s_safe_bottom, 0);
     lv_obj_set_style_bg_color(bar, NK_TABBAR, 0);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
     lv_obj_set_style_border_side(bar, LV_BORDER_SIDE_TOP, 0);
-    lv_obj_set_style_border_width(bar, 1, 0);
+    lv_obj_set_style_border_width(bar, nk_px(1), 0);
     lv_obj_set_style_border_color(bar, NK_CARD_2, 0);
     for (int i = 0; i < TAB_COUNT; i++) {
         lv_obj_t *tab = nk_rect(bar, 0, LV_PCT(100), NK_TABBAR, 0);
         lv_obj_set_style_bg_opa(tab, LV_OPA_TRANSP, 0);
         lv_obj_set_flex_grow(tab, 1);
         nk_on_click_open(tab, k_tab_screens[i]);
-        s_ui.tab_marks[i] = nk_rect(tab, 48, 3, NK_BRAND, 2);
+        s_ui.tab_marks[i] = nk_rect(tab, nk_px(48), nk_px(3), NK_BRAND, nk_px(2));
         lv_obj_align(s_ui.tab_marks[i], LV_ALIGN_TOP_MID, 0, 0);
         s_ui.tab_labels[i] = nk_text(tab, k_tab_names[i], NK_FS_SMALL + 1, false, NK_INK_3);
         lv_obj_center(s_ui.tab_labels[i]);
@@ -242,18 +323,20 @@ void nk_ui_init(void) {
     lv_obj_set_width(s_ui.page, LV_PCT(100));
     lv_obj_set_flex_grow(s_ui.page, 1);
     lv_obj_set_flex_flow(s_ui.page, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_hor(s_ui.page, NK_PAGE_PAD, 0);
-    lv_obj_set_style_pad_top(s_ui.page, 20, 0);
-    lv_obj_set_style_pad_bottom(s_ui.page, 24, 0);
-    lv_obj_set_style_pad_row(s_ui.page, 12, 0);
+    lv_obj_set_style_pad_hor(s_ui.page, nk_px(NK_PAGE_PAD), 0);
+    lv_obj_set_style_pad_top(s_ui.page, nk_px(20), 0);
+    lv_obj_set_style_pad_bottom(s_ui.page, nk_px(24), 0);
+    lv_obj_set_style_pad_row(s_ui.page, nk_px(12), 0);
     lv_obj_set_scroll_dir(s_ui.page, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_ui.page, LV_SCROLLBAR_MODE_OFF);
 
     build_tabbar(root);
+    apply_safe_insets();
     nk_ui_open(NK_UI_HOME);
 }
 
 void nk_ui_deinit(void) {
+    nk_ui_notify_text_input(false);
     nk_modal_close();
     if (s_ui.page != NULL) {
         lv_obj_clean(lv_screen_active());
@@ -274,11 +357,11 @@ lv_obj_t *nk_box(lv_obj_t *parent, lv_flex_flow_t flow) {
     lv_obj_set_clickable(box, false);
     lv_obj_set_scrollable(box, false);
     if (flow == LV_FLEX_FLOW_COLUMN) {
-        lv_obj_set_style_pad_row(box, 4, 0);
+        lv_obj_set_style_pad_row(box, nk_px(4), 0);
     } else {
         lv_obj_set_flex_align(box, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                               LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_column(box, 8, 0);
+        lv_obj_set_style_pad_column(box, nk_px(8), 0);
     }
     return box;
 }
@@ -299,9 +382,9 @@ lv_obj_t *nk_card(lv_obj_t *parent) {
     lv_obj_t *card = nk_box(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_bg_color(card, NK_CARD, 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(card, 16, 0);
-    lv_obj_set_style_pad_all(card, NK_CARD_PAD, 0);
-    lv_obj_set_style_pad_row(card, 8, 0);
+    lv_obj_set_style_radius(card, nk_px(16), 0);
+    lv_obj_set_style_pad_all(card, nk_px(NK_CARD_PAD), 0);
+    lv_obj_set_style_pad_row(card, nk_px(8), 0);
     return card;
 }
 
@@ -318,7 +401,7 @@ lv_obj_t *nk_wrap_text(lv_obj_t *parent, const char *text, int32_t px, bool bold
     lv_obj_t *label = nk_text(parent, text, px, bold, color);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_width(label, LV_PCT(100));
-    lv_obj_set_style_text_line_space(label, 4, 0);
+    lv_obj_set_style_text_line_space(label, nk_px(4), 0);
     return label;
 }
 
@@ -334,12 +417,12 @@ lv_obj_t *nk_card_title(lv_obj_t *card, const char *title, const char *note) {
 lv_obj_t *nk_button(lv_obj_t *parent, const char *text, bool primary) {
     lv_obj_t *button = lv_button_create(parent);
     lv_obj_remove_style_all(button);
-    lv_obj_set_size(button, LV_PCT(100), 48);
-    lv_obj_set_style_radius(button, 14, 0);
+    lv_obj_set_size(button, LV_PCT(100), nk_px(48));
+    lv_obj_set_style_radius(button, nk_px(14), 0);
     lv_obj_set_style_bg_opa(button, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(button, primary ? NK_BRAND : NK_CARD, 0);
     lv_obj_set_style_bg_color(button, primary ? NK_INK : NK_SELECT, LV_STATE_PRESSED);
-    lv_obj_set_style_border_width(button, primary ? 0 : 2, 0);
+    lv_obj_set_style_border_width(button, primary ? 0 : nk_px(2), 0);
     lv_obj_set_style_border_color(button, NK_INK_2, 0);
     lv_obj_t *label = nk_text(button, text, NK_FS_BODY + 1, true, primary ? NK_BRAND_INK : NK_INK);
     lv_obj_center(label);
@@ -349,16 +432,16 @@ lv_obj_t *nk_button(lv_obj_t *parent, const char *text, bool primary) {
 lv_obj_t *nk_pill(lv_obj_t *parent, const char *text, lv_color_t color, bool dot) {
     lv_obj_t *pill = nk_box(parent, LV_FLEX_FLOW_ROW);
     lv_obj_set_width(pill, LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_hor(pill, 12, 0);
-    lv_obj_set_style_pad_ver(pill, 4, 0);
-    lv_obj_set_style_pad_column(pill, 6, 0);
+    lv_obj_set_style_pad_hor(pill, nk_px(12), 0);
+    lv_obj_set_style_pad_ver(pill, nk_px(4), 0);
+    lv_obj_set_style_pad_column(pill, nk_px(6), 0);
     lv_obj_set_style_radius(pill, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_border_width(pill, 1, 0);
+    lv_obj_set_style_border_width(pill, nk_px(1), 0);
     lv_obj_set_style_border_color(pill, color, 0);
     lv_obj_set_style_bg_color(pill, color, 0);
     lv_obj_set_style_bg_opa(pill, LV_OPA_20, 0);
     if (dot) {
-        nk_rect(pill, 8, 8, color, LV_RADIUS_CIRCLE);
+        nk_rect(pill, nk_px(8), nk_px(8), color, LV_RADIUS_CIRCLE);
     }
     nk_text(pill, text, NK_FS_SMALL, true, color);
     return pill;
@@ -367,12 +450,12 @@ lv_obj_t *nk_pill(lv_obj_t *parent, const char *text, lv_color_t color, bool dot
 lv_obj_t *nk_chip(lv_obj_t *parent, const char *text, bool selected) {
     lv_obj_t *chip = nk_box(parent, LV_FLEX_FLOW_ROW);
     lv_obj_set_width(chip, LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_hor(chip, 14, 0);
-    lv_obj_set_style_pad_ver(chip, 8, 0);
+    lv_obj_set_style_pad_hor(chip, nk_px(14), 0);
+    lv_obj_set_style_pad_ver(chip, nk_px(8), 0);
     lv_obj_set_style_radius(chip, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(chip, selected ? NK_SELECT : NK_CARD_2, 0);
     lv_obj_set_style_bg_opa(chip, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(chip, selected ? 2 : 0, 0);
+    lv_obj_set_style_border_width(chip, selected ? nk_px(2) : 0, 0);
     lv_obj_set_style_border_color(chip, NK_BRAND, 0);
     nk_text(chip, text, NK_FS_SMALL + 1, selected, selected ? NK_INK : NK_INK_2);
     return chip;
@@ -381,7 +464,7 @@ lv_obj_t *nk_chip(lv_obj_t *parent, const char *text, bool selected) {
 lv_obj_t *nk_stat(lv_obj_t *parent, const char *caption, const char *value, bool center) {
     lv_obj_t *cell = nk_box(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_width(cell, LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_row(cell, 2, 0);
+    lv_obj_set_style_pad_row(cell, nk_px(2), 0);
     lv_obj_set_flex_align(cell, LV_FLEX_ALIGN_START,
                           center ? LV_FLEX_ALIGN_CENTER : LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     nk_text(cell, caption, NK_FS_SMALL, false, NK_INK_3);
@@ -391,7 +474,8 @@ lv_obj_t *nk_stat(lv_obj_t *parent, const char *caption, const char *value, bool
 
 lv_obj_t *nk_ring_styled(lv_obj_t *parent, int32_t size, int32_t score, bool reference_only) {
     lv_obj_t *arc = lv_arc_create(parent);
-    lv_obj_set_size(arc, size, size);
+    int32_t s_px = nk_px(size);
+    lv_obj_set_size(arc, s_px, s_px);
     lv_arc_set_rotation(arc, 270);
     lv_arc_set_bg_angles(arc, 0, 360);
     lv_arc_set_range(arc, 0, 100);
@@ -399,8 +483,8 @@ lv_obj_t *nk_ring_styled(lv_obj_t *parent, int32_t size, int32_t score, bool ref
     lv_obj_remove_style(arc, NULL, LV_PART_KNOB);
     lv_obj_set_clickable(arc, false);
     lv_obj_set_style_pad_all(arc, 0, 0);
-    lv_obj_set_style_arc_width(arc, 10, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(arc, 10, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(arc, nk_px(10), LV_PART_MAIN);
+    lv_obj_set_style_arc_width(arc, nk_px(10), LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(arc, NK_CARD_2, LV_PART_MAIN);
     lv_color_t arc_col =
         reference_only ? NK_INK_3 : (score >= 70 ? NK_GOOD : (score >= 55 ? NK_WARN : NK_SERIOUS));
@@ -417,7 +501,7 @@ lv_obj_t *nk_ring(lv_obj_t *parent, int32_t size, int32_t score) {
 
 lv_obj_t *nk_switch(lv_obj_t *parent, bool on) {
     lv_obj_t *sw = lv_switch_create(parent);
-    lv_obj_set_size(sw, 52, 30);
+    lv_obj_set_size(sw, nk_px(52), nk_px(30));
     lv_obj_set_style_bg_color(sw, NK_CARD_2, LV_PART_MAIN);
     lv_obj_set_style_bg_color(sw, NK_GOOD, NK_SEL(LV_PART_INDICATOR, LV_STATE_CHECKED));
     lv_obj_set_style_bg_color(sw, NK_INK, LV_PART_KNOB);
@@ -429,9 +513,9 @@ lv_obj_t *nk_pager(lv_obj_t *parent, const char *text) {
     lv_obj_t *row = nk_box(parent, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_bg_color(row, NK_CARD, 0);
     lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(row, 12, 0);
-    lv_obj_set_style_pad_hor(row, 16, 0);
-    lv_obj_set_style_pad_ver(row, 10, 0);
+    lv_obj_set_style_radius(row, nk_px(12), 0);
+    lv_obj_set_style_pad_hor(row, nk_px(16), 0);
+    lv_obj_set_style_pad_ver(row, nk_px(10), 0);
     nk_text(row, "‹", NK_FS_TITLE + 3, false, NK_INK_2);
     nk_text(row, text, NK_FS_BODY, true, NK_INK);
     /* 試作の日付がいちばん新しい日なので、未来へは進めない */
@@ -440,7 +524,7 @@ lv_obj_t *nk_pager(lv_obj_t *parent, const char *text) {
 }
 
 void nk_header(lv_obj_t *parent, const char *back, const char *title) {
-    lv_obj_t *bar = nk_rect(parent, LV_PCT(100), 40, NK_BG, 0);
+    lv_obj_t *bar = nk_rect(parent, LV_PCT(100), nk_px(40), NK_BG, 0);
     lv_obj_set_style_bg_opa(bar, LV_OPA_TRANSP, 0);
     lv_obj_center(nk_text(bar, title, NK_FS_TITLE + 2, true, NK_INK));
     char text[64];
@@ -448,7 +532,7 @@ void nk_header(lv_obj_t *parent, const char *back, const char *title) {
     lv_obj_t *back_link = nk_text(bar, text, NK_FS_BODY, false, NK_INK_2);
     lv_obj_align(back_link, LV_ALIGN_LEFT_MID, 0, 0);
     lv_obj_set_clickable(back_link, true);
-    lv_obj_set_ext_click_area(back_link, 12);
+    lv_obj_set_ext_click_area(back_link, nk_px(12));
     lv_obj_add_event_cb(back_link, on_back_clicked, LV_EVENT_CLICKED, NULL);
 }
 
@@ -457,13 +541,14 @@ void nk_record_toggle(lv_obj_t *parent, bool week) {
     lv_obj_set_style_bg_color(row, NK_CARD, 0);
     lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(row, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_pad_all(row, 4, 0);
-    lv_obj_set_style_pad_column(row, 4, 0);
+    lv_obj_set_style_pad_all(row, nk_px(4), 0);
+    lv_obj_set_style_pad_column(row, nk_px(4), 0);
     for (int i = 0; i < 2; i++) {
         bool selected = (i == 1) == week;
-        lv_obj_t *half = nk_rect(row, 0, 36, selected ? NK_SELECT : NK_CARD, LV_RADIUS_CIRCLE);
+        lv_obj_t *half =
+            nk_rect(row, 0, nk_px(36), selected ? NK_SELECT : NK_CARD, LV_RADIUS_CIRCLE);
         lv_obj_set_flex_grow(half, 1);
-        lv_obj_set_style_border_width(half, selected ? 2 : 0, 0);
+        lv_obj_set_style_border_width(half, selected ? nk_px(2) : 0, 0);
         lv_obj_set_style_border_color(half, NK_SERIES, 0);
         lv_obj_center(nk_text(half, i == 0 ? "日" : "週", NK_FS_BODY, selected,
                               selected ? NK_INK : NK_INK_2));

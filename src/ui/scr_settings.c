@@ -175,25 +175,32 @@ static void open_alarm_picker(nk_ui_screen return_screen, bool edit_weekend, boo
     s_alarm_return_screen = return_screen;
     s_alarm_edit_weekend = edit_weekend;
 
+    int32_t top_i = 0, bot_i = 0, left_i = 0, right_i = 0;
+    nk_ui_get_safe_insets(&top_i, &bot_i, &left_i, &right_i);
+
     s_alarm_modal = lv_obj_create(lv_layer_top());
     lv_obj_remove_style_all(s_alarm_modal);
     lv_obj_set_size(s_alarm_modal, LV_PCT(100), LV_PCT(100));
     lv_obj_set_style_bg_color(s_alarm_modal, NK_BG, 0);
     lv_obj_set_style_bg_opa(s_alarm_modal, LV_OPA_90, 0);
-    lv_obj_set_style_pad_all(s_alarm_modal, NK_PAGE_PAD, 0);
+    lv_obj_set_style_pad_top(s_alarm_modal, top_i + nk_px(NK_PAGE_PAD), 0);
+    lv_obj_set_style_pad_bottom(s_alarm_modal, bot_i + nk_px(NK_PAGE_PAD), 0);
+    lv_obj_set_style_pad_left(s_alarm_modal, left_i + nk_px(NK_PAGE_PAD), 0);
+    lv_obj_set_style_pad_right(s_alarm_modal, right_i + nk_px(NK_PAGE_PAD), 0);
     lv_obj_set_flex_flow(s_alarm_modal, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_alarm_modal, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
 
     lv_obj_t *panel = nk_card(s_alarm_modal);
-    lv_obj_set_style_border_width(panel, 2, 0);
+    lv_obj_set_style_border_width(panel, nk_px(2), 0);
     lv_obj_set_style_border_color(panel, NK_SELECT, 0);
-    lv_obj_set_style_pad_row(panel, 12, 0);
+    lv_obj_set_style_pad_row(panel, nk_px(12), 0);
 
-    nk_text(panel, "起きる時刻を設定", NK_FS_TITLE, true, NK_INK);
+    nk_wrap_text(panel, "起きる時刻を設定", NK_FS_TITLE, true, NK_INK);
 
-    lv_obj_t *tabs = nk_box(panel, LV_FLEX_FLOW_ROW);
+    lv_obj_t *tabs = nk_box(panel, LV_FLEX_FLOW_ROW_WRAP);
     lv_obj_set_flex_align(tabs, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(tabs, nk_px(6), 0);
     lv_obj_t *chip_wd = nk_chip(tabs, "平日（月〜金）", !edit_weekend);
     lv_obj_set_clickable(chip_wd, true);
     lv_obj_add_event_cb(chip_wd, on_alarm_tab_weekday, LV_EVENT_CLICKED, NULL);
@@ -212,46 +219,46 @@ static void open_alarm_picker(nk_ui_screen return_screen, bool edit_weekend, boo
 
     lv_obj_t *h_row = nk_box(panel, LV_FLEX_FLOW_ROW);
     lv_obj_t *h_minus = nk_button(h_row, "-1時間", false);
-    lv_obj_set_width(h_minus, 84);
-    lv_obj_set_height(h_minus, 44);
+    lv_obj_set_width(h_minus, nk_px(84));
+    lv_obj_set_height(h_minus, nk_px(44));
     lv_obj_add_event_cb(h_minus, on_alarm_hour_step, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
 
     s_lbl_alarm_hour = nk_text(h_row, "06 時", NK_FS_TITLE + 2, true, NK_INK);
 
     lv_obj_t *h_plus = nk_button(h_row, "+1時間", false);
-    lv_obj_set_width(h_plus, 84);
-    lv_obj_set_height(h_plus, 44);
+    lv_obj_set_width(h_plus, nk_px(84));
+    lv_obj_set_height(h_plus, nk_px(44));
     lv_obj_add_event_cb(h_plus, on_alarm_hour_step, LV_EVENT_CLICKED, (void *)(intptr_t)1);
 
     lv_obj_t *m_row = nk_box(panel, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(m_row, 4, 0);
+    lv_obj_set_style_pad_column(m_row, nk_px(4), 0);
 
     lv_obj_t *m_m5 = nk_button(m_row, "-5", false);
-    lv_obj_set_width(m_m5, 48);
-    lv_obj_set_height(m_m5, 44);
+    lv_obj_set_width(m_m5, nk_px(48));
+    lv_obj_set_height(m_m5, nk_px(44));
     lv_obj_add_event_cb(m_m5, on_alarm_min_step, LV_EVENT_CLICKED, (void *)(intptr_t)-5);
 
     lv_obj_t *m_m1 = nk_button(m_row, "-1", false);
-    lv_obj_set_width(m_m1, 44);
-    lv_obj_set_height(m_m1, 44);
+    lv_obj_set_width(m_m1, nk_px(44));
+    lv_obj_set_height(m_m1, nk_px(44));
     lv_obj_add_event_cb(m_m1, on_alarm_min_step, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
 
     s_lbl_alarm_min = nk_text(m_row, "30 分", NK_FS_TITLE + 2, true, NK_INK);
 
     lv_obj_t *m_p1 = nk_button(m_row, "+1", false);
-    lv_obj_set_width(m_p1, 44);
-    lv_obj_set_height(m_p1, 44);
+    lv_obj_set_width(m_p1, nk_px(44));
+    lv_obj_set_height(m_p1, nk_px(44));
     lv_obj_add_event_cb(m_p1, on_alarm_min_step, LV_EVENT_CLICKED, (void *)(intptr_t)1);
 
     lv_obj_t *m_p5 = nk_button(m_row, "+5", false);
-    lv_obj_set_width(m_p5, 48);
-    lv_obj_set_height(m_p5, 44);
+    lv_obj_set_width(m_p5, nk_px(48));
+    lv_obj_set_height(m_p5, nk_px(44));
     lv_obj_add_event_cb(m_p5, on_alarm_min_step, LV_EVENT_CLICKED, (void *)(intptr_t)5);
 
     refresh_alarm_picker_labels();
 
     lv_obj_t *act = nk_box(panel, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(act, 10, 0);
+    lv_obj_set_style_pad_column(act, nk_px(10), 0);
     lv_obj_t *cancel_btn = nk_button(act, "やめる", false);
     lv_obj_set_flex_grow(cancel_btn, 1);
     lv_obj_add_event_cb(cancel_btn, on_alarm_cancel, LV_EVENT_CLICKED, NULL);
@@ -266,6 +273,21 @@ static void on_settings_wake_time_clicked(lv_event_t *e) {
     open_alarm_picker(NK_UI_SETTINGS, false, false);
 }
 
+static void close_time_picker(void);
+
+bool nk_settings_close_modals(void) {
+    bool closed = false;
+    if (s_alarm_modal != NULL) {
+        close_alarm_picker();
+        closed = true;
+    }
+    if (s_time_modal != NULL) {
+        close_time_picker();
+        closed = true;
+    }
+    return closed;
+}
+
 static void on_settings_deleted(lv_event_t *e) {
     (void)e;
     close_alarm_picker();
@@ -274,17 +296,17 @@ static void on_settings_deleted(lv_event_t *e) {
 /* 設定の 1 行：名前（と説明）、右に値と「›」 */
 static lv_obj_t *item(lv_obj_t *card, const char *name, const char *note, const char *value) {
     lv_obj_t *row = nk_box(card, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_ver(row, 12, 0);
+    lv_obj_set_style_pad_ver(row, nk_px(12), 0);
     if (lv_obj_get_child_count(card) > 1) {
         lv_obj_set_style_border_side(row, LV_BORDER_SIDE_TOP, 0);
-        lv_obj_set_style_border_width(row, 1, 0);
+        lv_obj_set_style_border_width(row, nk_px(1), 0);
         lv_obj_set_style_border_color(row, NK_CARD_2, 0);
     }
     lv_obj_t *left = nk_box(row, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_grow(left, 1);
-    nk_text(left, name, NK_FS_BODY, false, NK_INK);
+    nk_wrap_text(left, name, NK_FS_BODY, false, NK_INK);
     if (note != NULL) {
-        nk_text(left, note, NK_FS_CAPTION, false, NK_INK_3);
+        nk_wrap_text(left, note, NK_FS_CAPTION, false, NK_INK_3);
     }
     if (value != NULL) {
         nk_text(row, value, NK_FS_SMALL + 1, false, NK_INK_2);
@@ -294,9 +316,9 @@ static lv_obj_t *item(lv_obj_t *card, const char *name, const char *note, const 
 }
 
 static lv_obj_t *group(lv_obj_t *page, const char *title) {
-    lv_obj_set_style_pad_top(nk_text(page, title, NK_FS_SMALL, true, NK_INK_3), 4, 0);
+    lv_obj_set_style_pad_top(nk_text(page, title, NK_FS_SMALL, true, NK_INK_3), nk_px(4), 0);
     lv_obj_t *card = nk_card(page);
-    lv_obj_set_style_pad_ver(card, 4, 0);
+    lv_obj_set_style_pad_ver(card, nk_px(4), 0);
     lv_obj_set_style_pad_row(card, 0, 0);
     return card;
 }
@@ -460,66 +482,72 @@ static void open_time_picker(bool is_open_time) {
     s_edit_hour = is_open_time ? snap.schedule.open_hour : snap.schedule.close_hour;
     s_edit_min = is_open_time ? snap.schedule.open_min : snap.schedule.close_min;
 
+    int32_t top_i = 0, bot_i = 0, left_i = 0, right_i = 0;
+    nk_ui_get_safe_insets(&top_i, &bot_i, &left_i, &right_i);
+
     s_time_modal = lv_obj_create(lv_layer_top());
     lv_obj_remove_style_all(s_time_modal);
     lv_obj_set_size(s_time_modal, LV_PCT(100), LV_PCT(100));
     lv_obj_set_style_bg_color(s_time_modal, NK_BG, 0);
     lv_obj_set_style_bg_opa(s_time_modal, LV_OPA_90, 0);
-    lv_obj_set_style_pad_all(s_time_modal, NK_PAGE_PAD, 0);
+    lv_obj_set_style_pad_top(s_time_modal, top_i + nk_px(NK_PAGE_PAD), 0);
+    lv_obj_set_style_pad_bottom(s_time_modal, bot_i + nk_px(NK_PAGE_PAD), 0);
+    lv_obj_set_style_pad_left(s_time_modal, left_i + nk_px(NK_PAGE_PAD), 0);
+    lv_obj_set_style_pad_right(s_time_modal, right_i + nk_px(NK_PAGE_PAD), 0);
     lv_obj_set_flex_flow(s_time_modal, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_time_modal, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
 
     lv_obj_t *panel = nk_card(s_time_modal);
-    lv_obj_set_style_border_width(panel, 2, 0);
+    lv_obj_set_style_border_width(panel, nk_px(2), 0);
     lv_obj_set_style_border_color(panel, NK_SELECT, 0);
-    lv_obj_set_style_pad_row(panel, 12, 0);
+    lv_obj_set_style_pad_row(panel, nk_px(12), 0);
 
-    nk_text(panel, is_open_time ? "開ける時刻を設定" : "閉める時刻を設定", NK_FS_TITLE, true,
-            NK_INK);
+    nk_wrap_text(panel, is_open_time ? "開ける時刻を設定" : "閉める時刻を設定", NK_FS_TITLE, true,
+                 NK_INK);
 
     lv_obj_t *h_row = nk_box(panel, LV_FLEX_FLOW_ROW);
     lv_obj_t *h_minus = nk_button(h_row, "-1時間", false);
-    lv_obj_set_width(h_minus, 84);
-    lv_obj_set_height(h_minus, 40);
+    lv_obj_set_width(h_minus, nk_px(84));
+    lv_obj_set_height(h_minus, nk_px(40));
     lv_obj_add_event_cb(h_minus, on_hour_step_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
 
     s_lbl_edit_hour = nk_text(h_row, "06 時", NK_FS_TITLE + 2, true, NK_INK);
 
     lv_obj_t *h_plus = nk_button(h_row, "+1時間", false);
-    lv_obj_set_width(h_plus, 84);
-    lv_obj_set_height(h_plus, 40);
+    lv_obj_set_width(h_plus, nk_px(84));
+    lv_obj_set_height(h_plus, nk_px(40));
     lv_obj_add_event_cb(h_plus, on_hour_step_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)1);
 
     lv_obj_t *m_row = nk_box(panel, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(m_row, 4, 0);
+    lv_obj_set_style_pad_column(m_row, nk_px(4), 0);
 
     lv_obj_t *m_m5 = nk_button(m_row, "-5", false);
-    lv_obj_set_width(m_m5, 48);
-    lv_obj_set_height(m_m5, 40);
+    lv_obj_set_width(m_m5, nk_px(48));
+    lv_obj_set_height(m_m5, nk_px(40));
     lv_obj_add_event_cb(m_m5, on_min_step_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)-5);
 
     lv_obj_t *m_m1 = nk_button(m_row, "-1", false);
-    lv_obj_set_width(m_m1, 44);
-    lv_obj_set_height(m_m1, 40);
+    lv_obj_set_width(m_m1, nk_px(44));
+    lv_obj_set_height(m_m1, nk_px(40));
     lv_obj_add_event_cb(m_m1, on_min_step_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
 
     s_lbl_edit_min = nk_text(m_row, "20 分", NK_FS_TITLE + 2, true, NK_INK);
 
     lv_obj_t *m_p1 = nk_button(m_row, "+1", false);
-    lv_obj_set_width(m_p1, 44);
-    lv_obj_set_height(m_p1, 40);
+    lv_obj_set_width(m_p1, nk_px(44));
+    lv_obj_set_height(m_p1, nk_px(40));
     lv_obj_add_event_cb(m_p1, on_min_step_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)1);
 
     lv_obj_t *m_p5 = nk_button(m_row, "+5", false);
-    lv_obj_set_width(m_p5, 48);
-    lv_obj_set_height(m_p5, 40);
+    lv_obj_set_width(m_p5, nk_px(48));
+    lv_obj_set_height(m_p5, nk_px(40));
     lv_obj_add_event_cb(m_p5, on_min_step_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)5);
 
     refresh_time_picker_labels();
 
     lv_obj_t *act = nk_box(panel, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(act, 10, 0);
+    lv_obj_set_style_pad_column(act, nk_px(10), 0);
     lv_obj_t *cancel_btn = nk_button(act, "キャンセル", false);
     lv_obj_set_flex_grow(cancel_btn, 1);
     lv_obj_add_event_cb(cancel_btn, on_time_cancel_clicked, LV_EVENT_CLICKED, NULL);
@@ -689,10 +717,11 @@ static void on_run_auto_retry_test(lv_event_t *e) {
 
 /* カーテンの開き具合の図：窓の両側から、閉じている分だけ布をかける */
 static void curtain_picture(lv_obj_t *parent, int32_t open_pct) {
-    const int32_t w = 112;
-    const int32_t h = 84;
-    lv_obj_t *window = nk_rect(parent, w, h, NK_SELECT, 6);
-    lv_obj_set_pos(nk_rect(window, 2, h, NK_CARD, 0), w / 2 - 1, 0);
+    const int32_t w = nk_px(112);
+    const int32_t h = nk_px(84);
+    const int32_t mid = nk_px(2);
+    lv_obj_t *window = nk_rect(parent, w, h, NK_SELECT, nk_px(6));
+    lv_obj_set_pos(nk_rect(window, mid, h, NK_CARD, 0), w / 2 - mid / 2, 0);
     int32_t cloth = (100 - open_pct) * w / 200;
     lv_obj_set_pos(nk_rect(window, cloth, h, NK_INK_3, 0), 0, 0);
     lv_obj_set_pos(nk_rect(window, cloth, h, NK_INK_3, 0), w - cloth, 0);
@@ -712,9 +741,9 @@ static void plan_row(lv_obj_t *card, const char *name, const char *time_text, bo
     lv_obj_set_width(time_box, LV_SIZE_CONTENT);
     lv_obj_set_style_bg_color(time_box, NK_CARD_2, 0);
     lv_obj_set_style_bg_opa(time_box, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(time_box, 8, 0);
-    lv_obj_set_style_pad_hor(time_box, 10, 0);
-    lv_obj_set_style_pad_ver(time_box, 4, 0);
+    lv_obj_set_style_radius(time_box, nk_px(8), 0);
+    lv_obj_set_style_pad_hor(time_box, nk_px(10), 0);
+    lv_obj_set_style_pad_ver(time_box, nk_px(4), 0);
     nk_text(time_box, time_text, NK_FS_TITLE + 1, true, NK_INK);
 
     nk_text(row, on ? "オン" : "オフ", NK_FS_SMALL, true, on ? NK_GOOD : NK_INK_3);
@@ -780,9 +809,9 @@ void nk_build_bedroom(lv_obj_t *page) {
         (void)nk_automode_check_prerequisites(&pre_missing);
         if (asnap.state == NK_AUTOMODE_PAUSED) {
             lv_obj_t *banner = nk_card(page);
-            lv_obj_set_style_border_width(banner, 2, 0);
+            lv_obj_set_style_border_width(banner, nk_px(2), 0);
             lv_obj_set_style_border_color(banner, NK_SERIOUS, 0);
-            lv_obj_set_style_pad_row(banner, 6, 0);
+            lv_obj_set_style_pad_row(banner, nk_px(6), 0);
             char pause_title[160];
             lv_snprintf(pause_title, sizeof(pause_title), "自動モードを一時停止しています：%s",
                         asnap.pause_reason_text);
@@ -790,28 +819,28 @@ void nk_build_bedroom(lv_obj_t *page) {
             nk_wrap_text(banner, asnap.pause_fix_text, NK_FS_CAPTION + 1, false, NK_INK_2);
             if (asnap.pause_reason == NK_AUTOMODE_PAUSE_NO_EXACT_ALARM) {
                 lv_obj_t *fix_btn = nk_button(banner, "設定を開く", false);
-                lv_obj_set_height(fix_btn, 44);
+                lv_obj_set_height(fix_btn, nk_px(44));
                 lv_obj_add_event_cb(fix_btn, on_automode_fix_exact_alarm_clicked, LV_EVENT_CLICKED,
                                     NULL);
             } else if (asnap.pause_reason == NK_AUTOMODE_PAUSE_CURTAIN_DISCONNECTED ||
                        asnap.pause_reason == NK_AUTOMODE_PAUSE_CURTAIN_AUTH) {
                 lv_obj_t *fix_btn = nk_button(banner, "カーテンをつなぐ", false);
-                lv_obj_set_height(fix_btn, 44);
+                lv_obj_set_height(fix_btn, nk_px(44));
                 nk_on_click_open(fix_btn, NK_UI_CURTAIN_CONNECT);
             } else {
                 lv_obj_t *fix_btn = nk_button(banner, "状態を確かめる", false);
-                lv_obj_set_height(fix_btn, 44);
+                lv_obj_set_height(fix_btn, nk_px(44));
                 lv_obj_add_event_cb(fix_btn, on_automode_recheck_clicked, LV_EVENT_CLICKED, NULL);
             }
         } else if (pre_missing == NK_AUTOMODE_PAUSE_NO_EXACT_ALARM) {
             lv_obj_t *banner = nk_card(page);
-            lv_obj_set_style_border_width(banner, 2, 0);
+            lv_obj_set_style_border_width(banner, nk_px(2), 0);
             lv_obj_set_style_border_color(banner, NK_SERIOUS, 0);
             nk_wrap_text(banner,
                          "正確な時刻に鳴らすための許可がオフです。アラームと自動モードが使えません",
                          NK_FS_SMALL + 1, true, NK_SERIOUS);
             lv_obj_t *fix_btn = nk_button(banner, "設定を開く", false);
-            lv_obj_set_height(fix_btn, 44);
+            lv_obj_set_height(fix_btn, nk_px(44));
             lv_obj_add_event_cb(fix_btn, on_automode_fix_exact_alarm_clicked, LV_EVENT_CLICKED,
                                 NULL);
         }
@@ -819,7 +848,7 @@ void nk_build_bedroom(lv_obj_t *page) {
 
     /* 1 接続の札（ST-CURTAIN-CHECKING / ST-CURTAIN-OFFLINE 対応・タップで BR-02 へ） */
     lv_obj_t *link_card = nk_card(page);
-    lv_obj_set_style_pad_ver(link_card, 10, 0);
+    lv_obj_set_style_pad_ver(link_card, nk_px(10), 0);
     lv_obj_t *link_top = nk_box(link_card, LV_FLEX_FLOW_ROW);
 
     const char *badge_txt = "未接続";
@@ -852,7 +881,7 @@ void nk_build_bedroom(lv_obj_t *page) {
                      "カーテンにつながりません。ハブの電源とインターネット接続を確かめてください",
                      NK_FS_SMALL, false, NK_SERIOUS);
         lv_obj_t *retry_conn = nk_button(link_card, "もう一度試す", false);
-        lv_obj_set_height(retry_conn, 42);
+        lv_obj_set_height(retry_conn, nk_px(42));
         lv_obj_add_event_cb(retry_conn, on_refresh_clicked, LV_EVENT_CLICKED, NULL);
     } else {
         nk_on_click_open(link_card, NK_UI_CURTAIN_CONNECT);
@@ -862,7 +891,7 @@ void nk_build_bedroom(lv_obj_t *page) {
     lv_obj_t *state = nk_card(page);
     lv_obj_set_flex_flow(state, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(state, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(state, 16, 0);
+    lv_obj_set_style_pad_column(state, nk_px(16), 0);
     curtain_picture(state, snap.open_pct);
     lv_obj_t *words = nk_box(state, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_grow(words, 1);
@@ -885,10 +914,10 @@ void nk_build_bedroom(lv_obj_t *page) {
     /* 3 操作（自動動作の再試行中でも手動操作はいつでも有効・即優先：ADR-0009） */
     bool is_pending = (snap.op_state == NK_CURTAIN_OP_PENDING) && !asnap.curtain_task_running;
     lv_obj_t *ops = nk_card(page);
-    lv_obj_set_style_pad_row(ops, 12, 0);
+    lv_obj_set_style_pad_row(ops, nk_px(12), 0);
     nk_card_title(ops, "操作", NULL);
     lv_obj_t *buttons = nk_box(ops, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(buttons, 12, 0);
+    lv_obj_set_style_pad_column(buttons, nk_px(12), 0);
 
     lv_obj_t *btn_open = nk_button(buttons, "開ける", false);
     lv_obj_set_flex_grow(btn_open, 1);
@@ -909,7 +938,7 @@ void nk_build_bedroom(lv_obj_t *page) {
     }
 
     lv_obj_t *slider = lv_slider_create(ops);
-    lv_obj_set_size(slider, LV_PCT(100), 6);
+    lv_obj_set_size(slider, LV_PCT(100), nk_px(6));
     lv_slider_set_value(slider, snap.open_pct, LV_ANIM_OFF);
     lv_obj_set_style_bg_color(slider, NK_CARD_2, LV_PART_MAIN);
     lv_obj_set_style_bg_color(slider, NK_SERIES, LV_PART_INDICATOR);
@@ -946,7 +975,7 @@ void nk_build_bedroom(lv_obj_t *page) {
 
     /* 5 予約（自動モードがオンの間は使えなくし「自動モードで管理しています」と表示：UX-5 1章） */
     lv_obj_t *plan = nk_card(page);
-    lv_obj_set_style_pad_row(plan, 10, 0);
+    lv_obj_set_style_pad_row(plan, nk_px(10), 0);
     if (asnap.enabled) {
         lv_obj_set_style_opa(plan, LV_OPA_70, 0);
         nk_card_title(plan, "開閉の予約", "自動モードで管理しています");
@@ -980,7 +1009,7 @@ void nk_build_bedroom(lv_obj_t *page) {
 
     /* 6 自動モードのカード（UX-5 1章 #6・5章：オフ / オン / スキップ予定 / 一時停止中） */
     lv_obj_t *mode = nk_card(page);
-    lv_obj_set_style_pad_row(mode, 10, 0);
+    lv_obj_set_style_pad_row(mode, nk_px(10), 0);
     lv_obj_t *mode_head = nk_box(mode, LV_FLEX_FLOW_ROW);
     lv_obj_t *mode_title_row = nk_box(mode_head, LV_FLEX_FLOW_ROW);
     lv_obj_set_width(mode_title_row, LV_SIZE_CONTENT);
@@ -1008,9 +1037,9 @@ void nk_build_bedroom(lv_obj_t *page) {
         lv_obj_t *pbox = nk_box(mode, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_style_bg_color(pbox, NK_CARD_2, 0);
         lv_obj_set_style_bg_opa(pbox, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(pbox, 12, 0);
-        lv_obj_set_style_pad_all(pbox, 12, 0);
-        lv_obj_set_style_border_width(pbox, 1, 0);
+        lv_obj_set_style_radius(pbox, nk_px(12), 0);
+        lv_obj_set_style_pad_all(pbox, nk_px(12), 0);
+        lv_obj_set_style_border_width(pbox, nk_px(1), 0);
         lv_obj_set_style_border_color(pbox, NK_SERIOUS, 0);
 
         char paused_line[160];
@@ -1022,7 +1051,7 @@ void nk_build_bedroom(lv_obj_t *page) {
                      NK_INK_3);
 
         lv_obj_t *act = nk_box(mode, LV_FLEX_FLOW_ROW);
-        lv_obj_set_style_pad_column(act, 8, 0);
+        lv_obj_set_style_pad_column(act, nk_px(8), 0);
         lv_obj_t *fix_btn = NULL;
         if (asnap.pause_reason == NK_AUTOMODE_PAUSE_NO_EXACT_ALARM) {
             fix_btn = nk_button(act, "設定を開く", false);
@@ -1045,9 +1074,9 @@ void nk_build_bedroom(lv_obj_t *page) {
         lv_obj_t *sbox = nk_box(mode, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_style_bg_color(sbox, NK_CARD_2, 0);
         lv_obj_set_style_bg_opa(sbox, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(sbox, 12, 0);
-        lv_obj_set_style_pad_all(sbox, 12, 0);
-        lv_obj_set_style_border_width(sbox, 1, 0);
+        lv_obj_set_style_radius(sbox, nk_px(12), 0);
+        lv_obj_set_style_pad_all(sbox, nk_px(12), 0);
+        lv_obj_set_style_border_width(sbox, nk_px(1), 0);
         lv_obj_set_style_border_color(sbox, NK_WARN, 0);
 
         nk_text(sbox, "次の予定（スキップ中）", NK_FS_CAPTION, true, NK_WARN);
@@ -1056,7 +1085,7 @@ void nk_build_bedroom(lv_obj_t *page) {
                      NK_INK_3);
 
         lv_obj_t *act = nk_box(mode, LV_FLEX_FLOW_ROW);
-        lv_obj_set_style_pad_column(act, 8, 0);
+        lv_obj_set_style_pad_column(act, nk_px(8), 0);
         lv_obj_t *unskip = nk_button(act, "取り消す", false);
         lv_obj_set_flex_grow(unskip, 1);
         lv_obj_add_event_cb(unskip, on_automode_cancel_skip_clicked, LV_EVENT_CLICKED, NULL);
@@ -1068,8 +1097,8 @@ void nk_build_bedroom(lv_obj_t *page) {
         lv_obj_t *nbox = nk_box(mode, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_style_bg_color(nbox, NK_CARD_2, 0);
         lv_obj_set_style_bg_opa(nbox, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(nbox, 12, 0);
-        lv_obj_set_style_pad_all(nbox, 12, 0);
+        lv_obj_set_style_radius(nbox, nk_px(12), 0);
+        lv_obj_set_style_pad_all(nbox, nk_px(12), 0);
         nk_text(nbox, "次に自動で行うこと", NK_FS_CAPTION, true, NK_INK_2);
         nk_wrap_text(nbox, asnap.next_plan.summary, NK_FS_SMALL + 1, true, NK_INK);
         if (asnap.curtain_task_running) {
@@ -1078,7 +1107,7 @@ void nk_build_bedroom(lv_obj_t *page) {
         }
 
         lv_obj_t *act = nk_box(mode, LV_FLEX_FLOW_ROW);
-        lv_obj_set_style_pad_column(act, 8, 0);
+        lv_obj_set_style_pad_column(act, nk_px(8), 0);
         lv_obj_t *skip_btn = nk_button(act, "次の 1 回だけスキップ", false);
         lv_obj_set_flex_grow(skip_btn, 1);
         lv_obj_add_event_cb(skip_btn, on_automode_skip_clicked, LV_EVENT_CLICKED, NULL);
@@ -1091,11 +1120,11 @@ void nk_build_bedroom(lv_obj_t *page) {
         lv_snprintf(cfg_btn_lbl, sizeof(cfg_btn_lbl), "動作内容を確認・変更（アラームの %d 分前）",
                     asnap.config.open_lead_min);
         lv_obj_t *cfg_btn = nk_button(mode, cfg_btn_lbl, false);
-        lv_obj_set_height(cfg_btn, 44);
+        lv_obj_set_height(cfg_btn, nk_px(44));
         nk_on_click_open(cfg_btn, NK_UI_AUTOMODE_SETUP);
 
         lv_obj_t *test_auto = nk_button(mode, "自動開けを今すぐ試す（静音・再試行確認）", false);
-        lv_obj_set_height(test_auto, 44);
+        lv_obj_set_height(test_auto, nk_px(44));
         lv_obj_add_event_cb(test_auto, on_run_auto_retry_test, LV_EVENT_CLICKED, NULL);
     }
 
@@ -1110,7 +1139,7 @@ void nk_build_bedroom(lv_obj_t *page) {
             lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
                                   LV_FLEX_ALIGN_CENTER);
             lv_obj_set_width(nk_text(row, asnap.logs[i].when_text, NK_FS_SMALL, false, NK_INK_3),
-                             88);
+                             nk_px(88));
             lv_obj_set_flex_grow(nk_wrap_text(row, asnap.logs[i].message, NK_FS_SMALL + 1, false,
                                               asnap.logs[i].is_error ? NK_SERIOUS : NK_INK),
                                  1);
@@ -1121,7 +1150,7 @@ void nk_build_bedroom(lv_obj_t *page) {
             lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
                                   LV_FLEX_ALIGN_CENTER);
             lv_obj_set_width(nk_text(row, snap.logs[i].when_text, NK_FS_SMALL, false, NK_INK_3),
-                             88);
+                             nk_px(88));
             lv_obj_set_flex_grow(nk_wrap_text(row, snap.logs[i].message, NK_FS_SMALL + 1, false,
                                               snap.logs[i].is_error ? NK_SERIOUS : NK_INK),
                                  1);
@@ -1203,18 +1232,36 @@ static void on_disconnect_clicked(lv_event_t *e) {
     nk_ui_open(NK_UI_CURTAIN_CONNECT);
 }
 
+static void on_input_clicked(lv_event_t *e) {
+    (void)e;
+    nk_ui_notify_text_input(true);
+}
+
+static void on_input_defocused(lv_event_t *e) {
+    (void)e;
+    nk_ui_notify_text_input(false);
+}
+
 static lv_obj_t *make_input(lv_obj_t *parent, const char *placeholder, bool password) {
     lv_obj_t *ta = lv_textarea_create(parent);
-    lv_obj_set_size(ta, LV_PCT(100), 42);
+    lv_obj_set_size(ta, LV_PCT(100), nk_px(44));
     lv_textarea_set_one_line(ta, true);
     lv_textarea_set_password_mode(ta, password);
     lv_textarea_set_placeholder_text(ta, placeholder);
     lv_obj_set_style_text_font(ta, nk_font(NK_FS_SMALL + 1, false), 0);
     lv_obj_set_style_text_font(ta, nk_font(NK_FS_SMALL + 1, false), LV_PART_TEXTAREA_PLACEHOLDER);
+    lv_obj_set_style_pad_hor(ta, nk_px(12), 0);
+    lv_obj_set_style_pad_ver(ta, nk_px(10), 0);
+    lv_obj_set_style_radius(ta, nk_px(10), 0);
+    lv_obj_set_style_border_width(ta, nk_px(1), 0);
     lv_obj_set_style_bg_color(ta, NK_CARD_2, 0);
     lv_obj_set_style_text_color(ta, NK_INK, 0);
     lv_obj_set_style_text_color(ta, NK_INK_3, LV_PART_TEXTAREA_PLACEHOLDER);
     lv_obj_set_style_border_color(ta, NK_SELECT, 0);
+    lv_obj_add_event_cb(ta, on_input_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(ta, on_input_defocused, LV_EVENT_DEFOCUSED, NULL);
+    lv_obj_add_event_cb(ta, on_input_defocused, LV_EVENT_READY, NULL);
+    lv_obj_add_event_cb(ta, on_input_defocused, LV_EVENT_CANCEL, NULL);
     return ta;
 }
 
@@ -1263,7 +1310,7 @@ void nk_build_curtain_connect(lv_obj_t *page) {
     lv_obj_add_event_cb(paste_tok, on_paste_token, LV_EVENT_CLICKED, NULL);
     s_ta_token = make_input(cred, "トークンを貼り付け", false);
     if (is_auth_err) {
-        lv_obj_set_style_border_width(s_ta_token, 2, 0);
+        lv_obj_set_style_border_width(s_ta_token, nk_px(2), 0);
         lv_obj_set_style_border_color(s_ta_token, NK_SERIOUS, 0);
     }
 
@@ -1276,7 +1323,7 @@ void nk_build_curtain_connect(lv_obj_t *page) {
     lv_obj_add_event_cb(paste_sec, on_paste_secret, LV_EVENT_CLICKED, NULL);
     s_ta_secret = make_input(cred, "シークレットを貼り付け", true);
     if (is_auth_err) {
-        lv_obj_set_style_border_width(s_ta_secret, 2, 0);
+        lv_obj_set_style_border_width(s_ta_secret, nk_px(2), 0);
         lv_obj_set_style_border_color(s_ta_secret, NK_SERIOUS, 0);
     }
 
@@ -1285,7 +1332,7 @@ void nk_build_curtain_connect(lv_obj_t *page) {
         nk_wrap_text(cred, "トークンかシークレットが違うか、端末の時刻がずれています", NK_FS_SMALL,
                      true, NK_SERIOUS);
         lv_obj_t *repaste = nk_button(cred, "貼り付け直す", false);
-        lv_obj_set_height(repaste, 42);
+        lv_obj_set_height(repaste, nk_px(42));
         lv_obj_add_event_cb(repaste, on_repaste_credentials, LV_EVENT_CLICKED, NULL);
     }
 
@@ -1399,15 +1446,15 @@ static void on_br03_exact_alarm_clicked(lv_event_t *e) {
 static void br03_rule_row(lv_obj_t *card, const char *num, const char *text, bool divider) {
     lv_obj_t *row = nk_box(card, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    lv_obj_set_style_pad_column(row, 10, 0);
-    lv_obj_set_style_pad_ver(row, 8, 0);
+    lv_obj_set_style_pad_column(row, nk_px(10), 0);
+    lv_obj_set_style_pad_ver(row, nk_px(8), 0);
     if (divider) {
         lv_obj_set_style_border_side(row, LV_BORDER_SIDE_TOP, 0);
-        lv_obj_set_style_border_width(row, 1, 0);
+        lv_obj_set_style_border_width(row, nk_px(1), 0);
         lv_obj_set_style_border_color(row, NK_CARD_2, 0);
     }
 
-    lv_obj_t *badge = nk_rect(row, 24, 24, NK_SELECT, LV_RADIUS_CIRCLE);
+    lv_obj_t *badge = nk_rect(row, nk_px(24), nk_px(24), NK_SELECT, LV_RADIUS_CIRCLE);
     lv_obj_center(nk_text(badge, num, NK_FS_SMALL, true, NK_INK));
 
     lv_obj_set_flex_grow(nk_wrap_text(row, text, NK_FS_SMALL + 1, false, NK_INK), 1);
@@ -1434,7 +1481,7 @@ void nk_build_automode_setup(lv_obj_t *page) {
 
     /* 1 導入文 + 4 項目（ADR-0009 の 4 項目を実際の時刻入りで表示：UX-5 4章） */
     lv_obj_t *rules = nk_card(page);
-    lv_obj_set_style_pad_row(rules, 2, 0);
+    lv_obj_set_style_pad_row(rules, nk_px(2), 0);
     nk_wrap_text(rules, "オンにすると、次のことを自動で行います。", NK_FS_SMALL, false, NK_INK_2);
     br03_rule_row(rules, "1", expl.item1, false);
     br03_rule_row(rules, "2", expl.item2, true);
@@ -1445,24 +1492,25 @@ void nk_build_automode_setup(lv_obj_t *page) {
     char wake_summary[48];
     format_wake_times_summary(&s_br03_draft, wake_summary, sizeof(wake_summary));
     lv_obj_t *wake_card = nk_card(page);
-    lv_obj_set_style_pad_ver(wake_card, 4, 0);
+    lv_obj_set_style_pad_ver(wake_card, nk_px(4), 0);
     lv_obj_t *wake_row = item(wake_card, "起きる時刻を変更", NULL, wake_summary);
     lv_obj_set_clickable(wake_row, true);
     lv_obj_add_event_cb(wake_row, on_br03_edit_wake_clicked, LV_EVENT_CLICKED, NULL);
 
     /* 2 開ける時刻の前倒し（5〜30 分） */
     lv_obj_t *lead_card = nk_card(page);
-    lv_obj_set_style_pad_row(lead_card, 10, 0);
+    lv_obj_set_style_pad_row(lead_card, nk_px(10), 0);
     char lead_note[32];
     lv_snprintf(lead_note, sizeof(lead_note), "現在 %d 分前（5〜30 分）",
                 s_br03_draft.open_lead_min);
-    nk_card_title(lead_card, "カーテンを開けるのは、アラームの", lead_note);
+    nk_text(lead_card, "カーテンを開けるのは、アラームの", NK_FS_TITLE, true, NK_INK);
+    nk_text(lead_card, lead_note, NK_FS_CAPTION, false, NK_INK_3);
 
     static const int k_presets[4] = {5, 10, 15, 30};
     lv_obj_t *chips = nk_box(lead_card, LV_FLEX_FLOW_ROW_WRAP);
     lv_obj_set_flex_align(chips, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(chips, 8, 0);
-    lv_obj_set_style_pad_column(chips, 8, 0);
+    lv_obj_set_style_pad_row(chips, nk_px(8), 0);
+    lv_obj_set_style_pad_column(chips, nk_px(8), 0);
     for (int i = 0; i < 4; i++) {
         char lbl[16];
         lv_snprintf(lbl, sizeof(lbl), "%d分前", k_presets[i]);
@@ -1474,19 +1522,19 @@ void nk_build_automode_setup(lv_obj_t *page) {
 
     lv_obj_t *fine = nk_box(lead_card, LV_FLEX_FLOW_ROW);
     lv_obj_t *minus1 = nk_button(fine, "-1分", false);
-    lv_obj_set_size(minus1, 88, 44);
+    lv_obj_set_size(minus1, nk_px(88), nk_px(44));
     lv_obj_add_event_cb(minus1, on_br03_lead_step_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
     char cur_lead[24];
     lv_snprintf(cur_lead, sizeof(cur_lead), "%d 分前", s_br03_draft.open_lead_min);
     nk_text(fine, cur_lead, NK_FS_BODY + 1, true, NK_INK);
     lv_obj_t *plus1 = nk_button(fine, "+1分", false);
-    lv_obj_set_size(plus1, 88, 44);
+    lv_obj_set_size(plus1, nk_px(88), nk_px(44));
     lv_obj_add_event_cb(plus1, on_br03_lead_step_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)1);
 
     /* 3 必要な前提（カーテン未接続／正確なアラームの許可なし時は設定へ案内：UX-5 4章） */
     if (!prereq_ok) {
         lv_obj_t *req = nk_card(page);
-        lv_obj_set_style_border_width(req, 2, 0);
+        lv_obj_set_style_border_width(req, nk_px(2), 0);
         lv_obj_set_style_border_color(req, NK_SERIOUS, 0);
         if (missing == NK_AUTOMODE_PAUSE_NO_EXACT_ALARM) {
             nk_wrap_text(req,
@@ -1510,7 +1558,7 @@ void nk_build_automode_setup(lv_obj_t *page) {
 
     /* 5 確定・キャンセルボタン */
     lv_obj_t *act = nk_box(page, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(act, 10, 0);
+    lv_obj_set_style_pad_column(act, nk_px(10), 0);
     lv_obj_t *cancel_btn = nk_button(act, "やめる", false);
     lv_obj_set_flex_grow(cancel_btn, 1);
     lv_obj_add_event_cb(cancel_btn, on_br03_cancel_clicked, LV_EVENT_CLICKED, NULL);

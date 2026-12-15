@@ -16,7 +16,28 @@ static struct {
     bool initialized;
     bool analysis_worker_busy;
     int64_t base_epoch_ms;
+    nk_app_platform_ops platform_ops;
+    bool has_platform_ops;
 } s_state;
+
+void nk_app_state_set_platform_ops(const nk_app_platform_ops *ops) {
+    if (s_state.lock == NULL) {
+        s_state.lock = SDL_CreateMutex();
+    }
+    if (s_state.lock != NULL) {
+        SDL_LockMutex(s_state.lock);
+    }
+    if (ops != NULL) {
+        s_state.platform_ops = *ops;
+        s_state.has_platform_ops = true;
+    } else {
+        memset(&s_state.platform_ops, 0, sizeof(s_state.platform_ops));
+        s_state.has_platform_ops = false;
+    }
+    if (s_state.lock != NULL) {
+        SDL_UnlockMutex(s_state.lock);
+    }
+}
 
 static void copy_str(char *dst, size_t dst_size, const char *src) {
     if (dst_size == 0) {
@@ -177,21 +198,33 @@ void nk_app_state_refresh_battery(void) {
     bool low = (ps == SDL_POWERSTATE_ON_BATTERY && pct >= 0 && pct < 20);
 
     lock_state();
+    bool changed = (s_state.data.battery_pct != pct || s_state.data.battery_charging != charging ||
+                    s_state.data.battery_low_warning != low);
     s_state.data.battery_pct = pct;
     s_state.data.battery_charging = charging;
     s_state.data.battery_low_warning = low;
     unlock_state();
 
-    (void)nk_events_push(NK_EVENT_BATTERY_STATE, pct, low ? 1 : 0);
+    if (changed) {
+        (void)nk_events_push(NK_EVENT_BATTERY_STATE, pct, low ? 1 : 0);
+    }
 }
 
 void nk_app_state_set_battery_override(bool enabled, int pct, bool charging) {
     ensure_init();
     if (!enabled) {
         lock_state();
+        bool was_overridden = s_state.data.battery_override;
         s_state.data.battery_override = false;
         unlock_state();
         nk_app_state_refresh_battery();
+        if (was_overridden) {
+            lock_state();
+            int cur_pct = s_state.data.battery_pct;
+            bool cur_low = s_state.data.battery_low_warning;
+            unlock_state();
+            (void)nk_events_push(NK_EVENT_BATTERY_STATE, cur_pct, cur_low ? 1 : 0);
+        }
         return;
     }
 
@@ -228,6 +261,16 @@ void nk_app_state_set_permissions(bool mic, bool notif, bool exact_alarm, bool f
 
 void nk_app_state_request_mic_permission(void) {
     ensure_init();
+    nk_app_platform_ops ops;
+    bool has_ops = false;
+    lock_state();
+    ops = s_state.platform_ops;
+    has_ops = s_state.has_platform_ops;
+    unlock_state();
+    if (has_ops && ops.request_mic_permission != NULL) {
+        ops.request_mic_permission(ops.userdata);
+        return;
+    }
     /* PC 版の代役：許可されたものとして反映（platform-boundary.md 2 章） */
     lock_state();
     s_state.data.perm_mic = true;
@@ -240,6 +283,16 @@ void nk_app_state_request_mic_permission(void) {
 
 void nk_app_state_request_notif_permission(void) {
     ensure_init();
+    nk_app_platform_ops ops;
+    bool has_ops = false;
+    lock_state();
+    ops = s_state.platform_ops;
+    has_ops = s_state.has_platform_ops;
+    unlock_state();
+    if (has_ops && ops.request_notif_permission != NULL) {
+        ops.request_notif_permission(ops.userdata);
+        return;
+    }
     lock_state();
     s_state.data.perm_notif = true;
     if (s_state.data.debug_state == NK_UX7_PERM_NOTIF) {
@@ -252,6 +305,16 @@ void nk_app_state_request_notif_permission(void) {
 void nk_app_state_open_system_settings(const char *page_name) {
     ensure_init();
     SDL_Log("[Platform] OS設定を開く: %s", page_name != NULL ? page_name : "system");
+    nk_app_platform_ops ops;
+    bool has_ops = false;
+    lock_state();
+    ops = s_state.platform_ops;
+    has_ops = s_state.has_platform_ops;
+    unlock_state();
+    if (has_ops && ops.open_system_settings != NULL) {
+        ops.open_system_settings(page_name, ops.userdata);
+        return;
+    }
     /* PC 版の代役：設定から戻って許可が有効化された確認用 */
     lock_state();
     if (page_name != NULL && strcmp(page_name, "exact_alarm") == 0) {
@@ -269,6 +332,27 @@ void nk_app_state_open_system_settings(const char *page_name) {
     (void)nk_events_push(NK_EVENT_PERMISSION_STATE, 4, 1);
 }
 
+void nk_app_state_apply_interruption_times(int64_t session_id, int64_t gap_start_ms,
+                                           int64_t gap_end_ms) {
+    ensure_init();
+    char start_hm[16];
+    char end_hm[16];
+    format_hm_from_ms(gap_start_ms, start_hm, sizeof(start_hm));
+    format_hm_from_ms(gap_end_ms, end_hm, sizeof(end_hm));
+    char gap_buf[32];
+    (void)snprintf(gap_buf, sizeof(gap_buf), "%s〜%s", start_hm, end_hm);
+
+    lock_state();
+    s_state.data.tracking = NK_TRACK_INTERRUPTED;
+    s_state.data.interrupted_session_id = session_id;
+    s_state.data.tracking_interrupted_sticky = true;
+    copy_str(s_state.data.interrupted_gap_text, sizeof(s_state.data.interrupted_gap_text), gap_buf);
+    unlock_state();
+
+    (void)nk_events_push(NK_EVENT_TRACKING_STATE, (int32_t)NK_TRACK_INTERRUPTED,
+                         (intptr_t)session_id);
+}
+
 bool nk_app_state_check_interrupted_db(nk_data *db) {
     ensure_init();
     if (db == NULL) {
@@ -282,27 +366,22 @@ bool nk_app_state_check_interrupted_db(nk_data *db) {
         return false;
     }
 
-    char start_hm[16];
-    char end_hm[16];
-    format_hm_from_ms(report.gap_start_ms, start_hm, sizeof(start_hm));
-    format_hm_from_ms(report.gap_end_ms, end_hm, sizeof(end_hm));
-    char gap_buf[32];
-    (void)snprintf(gap_buf, sizeof(gap_buf), "%s〜%s", start_hm, end_hm);
-
-    lock_state();
-    s_state.data.tracking = NK_TRACK_INTERRUPTED;
-    s_state.data.interrupted_session_id = report.interrupted_session_id;
-    s_state.data.tracking_interrupted_sticky = true;
-    copy_str(s_state.data.interrupted_gap_text, sizeof(s_state.data.interrupted_gap_text), gap_buf);
-    unlock_state();
-
-    (void)nk_events_push(NK_EVENT_TRACKING_STATE, (int32_t)NK_TRACK_INTERRUPTED,
-                         (intptr_t)report.interrupted_session_id);
+    nk_app_state_apply_interruption_times(report.interrupted_session_id, report.gap_start_ms,
+                                          report.gap_end_ms);
     return true;
 }
 
 void nk_app_state_start_tracking(void) {
     ensure_init();
+    nk_app_platform_ops ops;
+    bool has_ops = false;
+    lock_state();
+    ops = s_state.platform_ops;
+    has_ops = s_state.has_platform_ops;
+    unlock_state();
+    if (has_ops && ops.start_tracking != NULL) {
+        (void)ops.start_tracking(ops.userdata);
+    }
     int64_t now = nk_app_state_now_ms();
     lock_state();
     s_state.data.tracking = NK_TRACK_RUNNING;
@@ -330,6 +409,15 @@ void nk_app_state_mark_tracking_interrupted(const char *gap_text) {
 
 void nk_app_state_resume_tracking(void) {
     ensure_init();
+    nk_app_platform_ops ops;
+    bool has_ops = false;
+    lock_state();
+    ops = s_state.platform_ops;
+    has_ops = s_state.has_platform_ops;
+    unlock_state();
+    if (has_ops && ops.start_tracking != NULL) {
+        (void)ops.start_tracking(ops.userdata);
+    }
     int64_t now = nk_app_state_now_ms();
     lock_state();
     s_state.data.tracking = NK_TRACK_RUNNING;
@@ -346,6 +434,15 @@ void nk_app_state_resume_tracking(void) {
 
 void nk_app_state_stop_tracking(void) {
     ensure_init();
+    nk_app_platform_ops ops;
+    bool has_ops = false;
+    lock_state();
+    ops = s_state.platform_ops;
+    has_ops = s_state.has_platform_ops;
+    unlock_state();
+    if (has_ops && ops.stop_tracking != NULL) {
+        ops.stop_tracking(ops.userdata);
+    }
     lock_state();
     s_state.data.tracking = NK_TRACK_IDLE;
     s_state.data.tracking_start_ms = 0;
@@ -434,6 +531,16 @@ static int SDLCALL analysis_retry_worker(void *userdata) {
 
 void nk_app_state_retry_analysis_async(void) {
     ensure_init();
+    nk_app_platform_ops ops;
+    bool has_ops = false;
+    lock_state();
+    ops = s_state.platform_ops;
+    has_ops = s_state.has_platform_ops;
+    unlock_state();
+    if (has_ops && ops.retry_analysis != NULL) {
+        ops.retry_analysis(ops.userdata);
+        return;
+    }
     lock_state();
     if (s_state.analysis_worker_busy) {
         unlock_state();

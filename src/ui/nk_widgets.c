@@ -73,14 +73,14 @@ static lv_color_t tone_surface_color(nk_banner_tone tone) {
 
 /* 「!」丸アイコン（UX-7 の帯・注意の行・操作結果で共通利用） */
 static lv_obj_t *make_badge_icon(lv_obj_t *parent, const char *symbol, lv_color_t accent) {
-    lv_obj_t *icon = nk_rect(parent, 26, 26, NK_CARD, LV_RADIUS_CIRCLE);
+    lv_obj_t *icon = nk_rect(parent, nk_px(26), nk_px(26), NK_CARD, LV_RADIUS_CIRCLE);
     lv_obj_set_style_bg_opa(icon, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(icon, 2, 0);
+    lv_obj_set_style_border_width(icon, nk_px(2), 0);
     lv_obj_set_style_border_color(icon, accent, 0);
     lv_obj_t *lbl = nk_text(icon, symbol, NK_FS_SMALL, true, accent);
     /* LV_SYMBOL_*（FontAwesome PUA 領域）は Montserrat 組み込みフォントで描画する */
     if (symbol != NULL && (unsigned char)symbol[0] >= 0xEFU) {
-        lv_obj_set_style_text_font(lbl, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(lbl, nk_symbol_font(14), 0);
     }
     lv_obj_center(lbl);
     return icon;
@@ -91,17 +91,17 @@ static lv_obj_t *make_compact_button(lv_obj_t *parent, const char *text, lv_colo
                                      lv_color_t text_col) {
     lv_obj_t *btn = lv_button_create(parent);
     lv_obj_remove_style_all(btn);
-    lv_obj_set_size(btn, LV_SIZE_CONTENT, 38);
-    lv_obj_set_style_min_width(btn, 48, 0);
-    lv_obj_set_style_pad_hor(btn, 14, 0);
-    lv_obj_set_style_pad_ver(btn, 6, 0);
+    lv_obj_set_size(btn, LV_SIZE_CONTENT, nk_px(38));
+    lv_obj_set_style_min_width(btn, nk_px(48), 0);
+    lv_obj_set_style_pad_hor(btn, nk_px(14), 0);
+    lv_obj_set_style_pad_ver(btn, nk_px(6), 0);
     lv_obj_set_style_radius(btn, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(btn, NK_CARD, 0);
     lv_obj_set_style_bg_color(btn, NK_SELECT, LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(btn, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(btn, 1, 0);
+    lv_obj_set_style_border_width(btn, nk_px(1), 0);
     lv_obj_set_style_border_color(btn, border_col, 0);
-    lv_obj_set_ext_click_area(btn, 6);
+    lv_obj_set_ext_click_area(btn, nk_px(6));
     lv_obj_t *lbl = nk_text(btn, text, NK_FS_SMALL, true, text_col);
     lv_obj_center(lbl);
     return btn;
@@ -119,22 +119,22 @@ lv_obj_t *nk_banner_create(lv_obj_t *parent, const nk_banner_config *cfg) {
     lv_obj_t *bar = nk_box(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_bg_color(bar, surface, 0);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(bar, 14, 0);
-    lv_obj_set_style_pad_all(bar, 12, 0);
-    lv_obj_set_style_pad_row(bar, 8, 0);
-    lv_obj_set_style_border_width(bar, 2, 0);
+    lv_obj_set_style_radius(bar, nk_px(14), 0);
+    lv_obj_set_style_pad_all(bar, nk_px(12), 0);
+    lv_obj_set_style_pad_row(bar, nk_px(8), 0);
+    lv_obj_set_style_border_width(bar, nk_px(2), 0);
     lv_obj_set_style_border_color(bar, accent, 0);
 
     lv_obj_t *top = nk_box(bar, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(top, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    lv_obj_set_style_pad_column(top, 10, 0);
+    lv_obj_set_style_pad_column(top, nk_px(10), 0);
 
     if (cfg->tone == NK_BANNER_PROGRESS) {
         lv_obj_t *sp = lv_spinner_create(top);
-        lv_obj_set_size(sp, 24, 24);
+        lv_obj_set_size(sp, nk_px(24), nk_px(24));
         lv_spinner_set_anim_params(sp, 1000, 200);
-        lv_obj_set_style_arc_width(sp, 3, LV_PART_MAIN);
-        lv_obj_set_style_arc_width(sp, 3, LV_PART_INDICATOR);
+        lv_obj_set_style_arc_width(sp, nk_px(3), LV_PART_MAIN);
+        lv_obj_set_style_arc_width(sp, nk_px(3), LV_PART_INDICATOR);
         lv_obj_set_style_arc_color(sp, NK_CARD_2, LV_PART_MAIN);
         lv_obj_set_style_arc_color(sp, accent, LV_PART_INDICATOR);
     } else if (cfg->tone == NK_BANNER_INFO) {
@@ -145,7 +145,7 @@ lv_obj_t *nk_banner_create(lv_obj_t *parent, const nk_banner_config *cfg) {
 
     lv_obj_t *col = nk_box(top, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_grow(col, 1);
-    lv_obj_set_style_pad_row(col, 3, 0);
+    lv_obj_set_style_pad_row(col, nk_px(3), 0);
 
     if (cfg->title != NULL && cfg->title[0] != '\0') {
         nk_wrap_text(col, cfg->title, NK_FS_BODY, true, NK_INK);
@@ -157,7 +157,7 @@ lv_obj_t *nk_banner_create(lv_obj_t *parent, const nk_banner_config *cfg) {
     if (cfg->on_dismiss != NULL) {
         lv_obj_t *close_lbl = nk_text(top, "×", NK_FS_TITLE, true, NK_INK_2);
         lv_obj_set_clickable(close_lbl, true);
-        lv_obj_set_ext_click_area(close_lbl, 14);
+        lv_obj_set_ext_click_area(close_lbl, nk_px(14));
         lv_obj_add_event_cb(close_lbl, cfg->on_dismiss, LV_EVENT_CLICKED, cfg->user_data);
     }
 
@@ -165,7 +165,7 @@ lv_obj_t *nk_banner_create(lv_obj_t *parent, const nk_banner_config *cfg) {
         lv_obj_t *act_row = nk_box(bar, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(act_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
                               LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_left(act_row, 36, 0);
+        lv_obj_set_style_pad_left(act_row, nk_px(36), 0);
         if (cfg->action_is_button) {
             lv_obj_t *btn = make_compact_button(act_row, cfg->action_text, accent, NK_INK);
             if (cfg->on_action != NULL) {
@@ -197,19 +197,19 @@ lv_obj_t *nk_notice_row(lv_obj_t *parent, const nk_notice_row_config *cfg) {
 
     lv_obj_t *row = nk_box(parent, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_all(row, 10, 0);
-    lv_obj_set_style_pad_column(row, 10, 0);
-    lv_obj_set_style_radius(row, 12, 0);
+    lv_obj_set_style_pad_all(row, nk_px(10), 0);
+    lv_obj_set_style_pad_column(row, nk_px(10), 0);
+    lv_obj_set_style_radius(row, nk_px(12), 0);
     lv_obj_set_style_bg_color(row, NK_CARD_2, 0);
     lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(row, 1, 0);
+    lv_obj_set_style_border_width(row, nk_px(1), 0);
     lv_obj_set_style_border_color(row, accent, 0);
 
     (void)make_badge_icon(row, "!", accent);
 
     lv_obj_t *col = nk_box(row, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_grow(col, 1);
-    lv_obj_set_style_pad_row(col, 2, 0);
+    lv_obj_set_style_pad_row(col, nk_px(2), 0);
     if (cfg->title != NULL && cfg->title[0] != '\0') {
         nk_wrap_text(col, cfg->title, NK_FS_SMALL + 1, true, NK_INK);
     }
@@ -252,25 +252,25 @@ lv_obj_t *nk_op_result(lv_obj_t *parent, const nk_op_result_config *cfg) {
     lv_obj_t *box = nk_box(parent, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_bg_color(box, bg_col, 0);
     lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(box, 12, 0);
-    lv_obj_set_style_pad_all(box, 12, 0);
-    lv_obj_set_style_pad_row(box, 10, 0);
-    lv_obj_set_style_border_width(box, cfg->state == NK_OP_RESULT_IDLE ? 1 : 2, 0);
+    lv_obj_set_style_radius(box, nk_px(12), 0);
+    lv_obj_set_style_pad_all(box, nk_px(12), 0);
+    lv_obj_set_style_pad_row(box, nk_px(10), 0);
+    lv_obj_set_style_border_width(box, cfg->state == NK_OP_RESULT_IDLE ? nk_px(1) : nk_px(2), 0);
     lv_obj_set_style_border_color(box, border_col, 0);
 
     lv_obj_t *row = nk_box(box, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(row, 10, 0);
+    lv_obj_set_style_pad_column(row, nk_px(10), 0);
 
     const char *msg = cfg->message != NULL ? cfg->message : "";
 
     switch (cfg->state) {
     case NK_OP_RESULT_PENDING: {
         lv_obj_t *sp = lv_spinner_create(row);
-        lv_obj_set_size(sp, 22, 22);
+        lv_obj_set_size(sp, nk_px(22), nk_px(22));
         lv_spinner_set_anim_params(sp, 1000, 200);
-        lv_obj_set_style_arc_width(sp, 3, LV_PART_MAIN);
-        lv_obj_set_style_arc_width(sp, 3, LV_PART_INDICATOR);
+        lv_obj_set_style_arc_width(sp, nk_px(3), LV_PART_MAIN);
+        lv_obj_set_style_arc_width(sp, nk_px(3), LV_PART_INDICATOR);
         lv_obj_set_style_arc_color(sp, NK_CARD_2, LV_PART_MAIN);
         lv_obj_set_style_arc_color(sp, NK_SERIES, LV_PART_INDICATOR);
         lv_obj_set_flex_grow(nk_wrap_text(row, msg[0] != '\0' ? msg : "カーテンに伝えています",
@@ -312,11 +312,11 @@ lv_obj_t *nk_op_result(lv_obj_t *parent, const nk_op_result_config *cfg) {
     if ((cfg->primary_btn_text != NULL && cfg->primary_btn_text[0] != '\0') ||
         (cfg->secondary_btn_text != NULL && cfg->secondary_btn_text[0] != '\0')) {
         lv_obj_t *act = nk_box(box, LV_FLEX_FLOW_ROW);
-        lv_obj_set_style_pad_column(act, 8, 0);
+        lv_obj_set_style_pad_column(act, nk_px(8), 0);
         if (cfg->primary_btn_text != NULL && cfg->primary_btn_text[0] != '\0') {
             lv_obj_t *b1 = nk_button(act, cfg->primary_btn_text, false);
             lv_obj_set_flex_grow(b1, 1);
-            lv_obj_set_height(b1, 44);
+            lv_obj_set_height(b1, nk_px(44));
             if (cfg->on_primary != NULL) {
                 lv_obj_add_event_cb(b1, cfg->on_primary, LV_EVENT_CLICKED, cfg->primary_data);
             }
@@ -324,7 +324,7 @@ lv_obj_t *nk_op_result(lv_obj_t *parent, const nk_op_result_config *cfg) {
         if (cfg->secondary_btn_text != NULL && cfg->secondary_btn_text[0] != '\0') {
             lv_obj_t *b2 = nk_button(act, cfg->secondary_btn_text, false);
             lv_obj_set_flex_grow(b2, 1);
-            lv_obj_set_height(b2, 44);
+            lv_obj_set_height(b2, nk_px(44));
             if (cfg->on_secondary != NULL) {
                 lv_obj_add_event_cb(b2, cfg->on_secondary, LV_EVENT_CLICKED, cfg->secondary_data);
             }
@@ -344,7 +344,7 @@ lv_obj_t *nk_empty(lv_obj_t *parent, const nk_empty_config *cfg) {
     if (cfg->style == NK_EMPTY_INLINE) {
         /* 記録がないことは失敗として見せず、オレンジの帯を使わずに 1 行で事実を書く */
         lv_obj_t *row = nk_card(parent);
-        lv_obj_set_style_border_width(row, 1, 0);
+        lv_obj_set_style_border_width(row, nk_px(1), 0);
         lv_obj_set_style_border_color(row, NK_CARD_2, 0);
         const char *txt = (cfg->title != NULL && cfg->title[0] != '\0') ? cfg->title : cfg->body;
         nk_wrap_text(row, txt != NULL ? txt : "この日の記録はありません", NK_FS_BODY, false,
@@ -354,19 +354,19 @@ lv_obj_t *nk_empty(lv_obj_t *parent, const nk_empty_config *cfg) {
 
     lv_obj_t *card = nk_card(parent);
     lv_obj_set_flex_align(card, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_ver(card, 20, 0);
-    lv_obj_set_style_pad_row(card, 10, 0);
-    lv_obj_set_style_border_width(card, 1, 0);
+    lv_obj_set_style_pad_ver(card, nk_px(20), 0);
+    lv_obj_set_style_pad_row(card, nk_px(10), 0);
+    lv_obj_set_style_border_width(card, nk_px(1), 0);
     lv_obj_set_style_border_color(card, NK_CARD_2, 0);
 
     /* 夜・月のイラスト代わりのシンプルなエンブレム（LVGL 図形で描画） */
-    lv_obj_t *emblem = nk_rect(card, 52, 52, NK_CARD_2, LV_RADIUS_CIRCLE);
-    lv_obj_set_style_border_width(emblem, 2, 0);
+    lv_obj_t *emblem = nk_rect(card, nk_px(52), nk_px(52), NK_CARD_2, LV_RADIUS_CIRCLE);
+    lv_obj_set_style_border_width(emblem, nk_px(2), 0);
     lv_obj_set_style_border_color(emblem, NK_SERIES, 0);
-    lv_obj_t *moon = nk_rect(emblem, 24, 24, NK_SERIES, LV_RADIUS_CIRCLE);
-    lv_obj_align(moon, LV_ALIGN_CENTER, -2, 0);
-    lv_obj_t *cut = nk_rect(emblem, 20, 20, NK_CARD_2, LV_RADIUS_CIRCLE);
-    lv_obj_align(cut, LV_ALIGN_CENTER, 6, -3);
+    lv_obj_t *moon = nk_rect(emblem, nk_px(24), nk_px(24), NK_SERIES, LV_RADIUS_CIRCLE);
+    lv_obj_align(moon, LV_ALIGN_CENTER, nk_px(-2), 0);
+    lv_obj_t *cut = nk_rect(emblem, nk_px(20), nk_px(20), NK_CARD_2, LV_RADIUS_CIRCLE);
+    lv_obj_align(cut, LV_ALIGN_CENTER, nk_px(6), nk_px(-3));
 
     if (cfg->title != NULL && cfg->title[0] != '\0') {
         lv_obj_t *t = nk_wrap_text(card, cfg->title, NK_FS_TITLE, true, NK_INK);
@@ -405,10 +405,10 @@ static void on_draw_gap_hatch(lv_event_t *e) {
     lv_draw_line_dsc_t dsc;
     lv_draw_line_dsc_init(&dsc);
     dsc.color = NK_SERIOUS;
-    dsc.width = 2;
+    dsc.width = nk_px(2);
     dsc.opa = LV_OPA_60;
 
-    const int32_t step = 8;
+    const int32_t step = nk_px(8);
     for (int32_t d = -h; d < w + h; d += step) {
         int32_t x1 = coords.x1 + d;
         int32_t y1 = coords.y2;
@@ -436,11 +436,11 @@ static void on_draw_gap_hatch(lv_event_t *e) {
 }
 
 lv_obj_t *nk_hypnogram_band(lv_obj_t *parent, const nk_sleep_record *rec) {
-    const int32_t w = NK_CARD_INNER_W;
-    lv_obj_t *area = nk_rect(parent, w, 48, NK_CARD, 0);
+    const int32_t w = nk_card_inner_w();
+    lv_obj_t *area = nk_rect(parent, w, nk_px(48), NK_CARD, 0);
     lv_obj_set_style_bg_opa(area, LV_OPA_TRANSP, 0);
 
-    lv_obj_t *band = nk_rect(area, w, 28, NK_CARD_2, 4);
+    lv_obj_t *band = nk_rect(area, w, nk_px(28), NK_CARD_2, nk_px(4));
     if (rec != NULL) {
         int32_t cur = rec->in_bed_from;
         for (int i = 0; i < rec->segment_count; i++) {
@@ -453,7 +453,7 @@ lv_obj_t *nk_hypnogram_band(lv_obj_t *parent, const nk_sleep_record *rec) {
                     rec->segments[i].stage != NK_STAGE_WAKE) {
                     seg_col = NK_LIGHT;
                 }
-                lv_obj_t *seg = nk_rect(band, x1 - x0, 28, seg_col, 0);
+                lv_obj_t *seg = nk_rect(band, x1 - x0, nk_px(28), seg_col, 0);
                 lv_obj_set_pos(seg, x0, 0);
             }
             cur += rec->segments[i].minutes;
@@ -463,39 +463,40 @@ lv_obj_t *nk_hypnogram_band(lv_obj_t *parent, const nk_sleep_record *rec) {
             int32_t gx0 = rec->gap_from_min * w / NK_AXIS_MINUTES;
             int32_t gx1 = rec->gap_to_min * w / NK_AXIS_MINUTES;
             if (gx1 > gx0) {
-                lv_obj_t *gap = nk_rect(band, gx1 - gx0, 28, NK_CARD, 2);
+                lv_obj_t *gap = nk_rect(band, gx1 - gx0, nk_px(28), NK_CARD, nk_px(2));
                 lv_obj_set_pos(gap, gx0, 0);
-                lv_obj_set_style_border_width(gap, 1, 0);
+                lv_obj_set_style_border_width(gap, nk_px(1), 0);
                 lv_obj_set_style_border_color(gap, NK_SERIOUS, 0);
                 lv_obj_add_event_cb(gap, on_draw_gap_hatch, LV_EVENT_DRAW_POST, NULL);
             }
         }
     }
-    draw_hour_axis(area, 0, 32, w);
+    draw_hour_axis(area, 0, nk_px(32), w);
     return area;
 }
 
 lv_obj_t *nk_hypnogram_detail(lv_obj_t *parent, const nk_sleep_record *rec) {
     static const char *const k_levels[] = {"覚醒", "浅い", "深い"};
-    const int32_t left = 36;
-    const int32_t w = NK_CARD_INNER_W - left;
-    const int32_t level_y[] = {24, 58, 92};
+    const int32_t inner_w = nk_card_inner_w();
+    const int32_t left = nk_px(36);
+    const int32_t w = inner_w - left;
+    const int32_t level_y[] = {nk_px(24), nk_px(58), nk_px(92)};
 
-    lv_obj_t *area = nk_rect(parent, NK_CARD_INNER_W, 126, NK_CARD, 0);
+    lv_obj_t *area = nk_rect(parent, inner_w, nk_px(126), NK_CARD, 0);
     lv_obj_set_style_bg_opa(area, LV_OPA_TRANSP, 0);
 
     for (int i = 0; i < 3; i++) {
         lv_obj_t *lbl = nk_text(area, k_levels[i], NK_FS_CAPTION, false, NK_INK_3);
-        lv_obj_set_pos(lbl, 0, level_y[i] - 8);
-        lv_obj_set_pos(nk_rect(area, w, 1, NK_CARD_2, 0), left, level_y[i]);
+        lv_obj_set_pos(lbl, 0, level_y[i] - nk_px(8));
+        lv_obj_set_pos(nk_rect(area, w, nk_px(1), NK_CARD_2, 0), left, level_y[i]);
     }
 
     if (rec != NULL) {
         for (int i = 0; i < rec->marker_count; i++) {
             int32_t mx = left + rec->markers[i].minute_from_23 * w / NK_AXIS_MINUTES;
-            lv_obj_t *dot =
-                nk_rect(area, 8, 8, marker_color(rec->markers[i].type), LV_RADIUS_CIRCLE);
-            lv_obj_set_pos(dot, mx - 4, 4);
+            lv_obj_t *dot = nk_rect(area, nk_px(8), nk_px(8), marker_color(rec->markers[i].type),
+                                    LV_RADIUS_CIRCLE);
+            lv_obj_set_pos(dot, mx - nk_px(4), nk_px(4));
         }
 
         int32_t cur = rec->in_bed_from;
@@ -515,7 +516,7 @@ lv_obj_t *nk_hypnogram_detail(lv_obj_t *parent, const nk_sleep_record *rec) {
         }
         lv_obj_t *line = lv_line_create(area);
         lv_line_set_points(line, s_detail_stage_pts, (uint32_t)pts);
-        lv_obj_set_style_line_width(line, 3, 0);
+        lv_obj_set_style_line_width(line, nk_px(3), 0);
         lv_obj_set_style_line_color(line, NK_SERIES, 0);
 
         /* 欠損区間は斜線＋「計測なし」枠を重ねる（UX-7 ST-PARTIAL-GAP） */
@@ -523,23 +524,23 @@ lv_obj_t *nk_hypnogram_detail(lv_obj_t *parent, const nk_sleep_record *rec) {
             int32_t gx0 = left + rec->gap_from_min * w / NK_AXIS_MINUTES;
             int32_t gx1 = left + rec->gap_to_min * w / NK_AXIS_MINUTES;
             if (gx1 > gx0) {
-                lv_obj_t *gap = nk_rect(area, gx1 - gx0, 76, NK_CARD, 4);
-                lv_obj_set_pos(gap, gx0, 20);
-                lv_obj_set_style_border_width(gap, 1, 0);
+                lv_obj_t *gap = nk_rect(area, gx1 - gx0, nk_px(76), NK_CARD, nk_px(4));
+                lv_obj_set_pos(gap, gx0, nk_px(20));
+                lv_obj_set_style_border_width(gap, nk_px(1), 0);
                 lv_obj_set_style_border_color(gap, NK_SERIOUS, 0);
                 lv_obj_add_event_cb(gap, on_draw_gap_hatch, LV_EVENT_DRAW_MAIN_END, NULL);
                 lv_obj_t *lbl = nk_text(gap, "計測なし", NK_FS_CAPTION, true, NK_INK);
                 lv_obj_set_style_bg_color(lbl, NK_CARD, 0);
                 lv_obj_set_style_bg_opa(lbl, LV_OPA_90, 0);
-                lv_obj_set_style_pad_hor(lbl, 4, 0);
-                lv_obj_set_style_pad_ver(lbl, 2, 0);
-                lv_obj_set_style_radius(lbl, 4, 0);
+                lv_obj_set_style_pad_hor(lbl, nk_px(4), 0);
+                lv_obj_set_style_pad_ver(lbl, nk_px(2), 0);
+                lv_obj_set_style_radius(lbl, nk_px(4), 0);
                 lv_obj_center(lbl);
             }
         }
     }
 
-    draw_hour_axis(area, left, 108, w);
+    draw_hour_axis(area, left, nk_px(108), w);
     return area;
 }
 
@@ -547,20 +548,21 @@ lv_obj_t *nk_hypnogram_detail(lv_obj_t *parent, const nk_sleep_record *rec) {
 
 lv_obj_t *nk_rhythm(lv_obj_t *parent, const nk_sleep_record *const *week_days, int day_count) {
     static const char *const k_wd[] = {"月", "火", "水", "木", "金", "土", "日"};
-    const int32_t left = 36;
-    const int32_t w = NK_CARD_INNER_W - left;
-    const int32_t h = 84; /* 21:00〜翌9:00（720分） */
+    const int32_t inner_w = nk_card_inner_w();
+    const int32_t left = nk_px(36);
+    const int32_t w = inner_w - left;
+    const int32_t h = nk_px(84); /* 21:00〜翌9:00（720分） */
 
-    lv_obj_t *area = nk_rect(parent, NK_CARD_INNER_W, h + 22, NK_CARD, 0);
+    lv_obj_t *area = nk_rect(parent, inner_w, h + nk_px(22), NK_CARD, 0);
     lv_obj_set_style_bg_opa(area, LV_OPA_TRANSP, 0);
 
     axis_lbl(area, "21時", 0, 0, -1);
-    axis_lbl(area, "3時", 0, h / 2 - 6, -1);
-    axis_lbl(area, "9時", 0, h - 12, -1);
+    axis_lbl(area, "3時", 0, h / 2 - nk_px(6), -1);
+    axis_lbl(area, "9時", 0, h - nk_px(12), -1);
 
     for (int i = 0; i < day_count && i < 7; i++) {
         int32_t cx = left + (2 * i + 1) * w / 14;
-        axis_lbl(area, k_wd[i], cx, h + 6, 0);
+        axis_lbl(area, k_wd[i], cx, h + nk_px(6), 0);
 
         const nk_sleep_record *rec = week_days != NULL ? week_days[i] : NULL;
         if (rec == NULL || rec->quality == NK_QUALITY_FAILED) {
@@ -575,8 +577,8 @@ lv_obj_t *nk_rhythm(lv_obj_t *parent, const nk_sleep_record *const *week_days, i
             y1 = h;
         }
         if (y1 > y0) {
-            lv_obj_t *bar = nk_rect(area, 16, y1 - y0, NK_SERIES, 6);
-            lv_obj_set_pos(bar, cx - 8, y0);
+            lv_obj_t *bar = nk_rect(area, nk_px(16), y1 - y0, NK_SERIES, nk_px(6));
+            lv_obj_set_pos(bar, cx - nk_px(8), y0);
             if (rec->quality == NK_QUALITY_INSUFFICIENT) {
                 lv_obj_set_style_bg_opa(bar, LV_OPA_50, 0);
             }
@@ -602,7 +604,7 @@ lv_obj_t *nk_advice_card(lv_obj_t *parent, const char *caption, const char *text
     if (show_all_link) {
         lv_obj_t *link = nk_text(head, "すべて見る >", NK_FS_CAPTION, true, NK_BRAND);
         lv_obj_set_clickable(link, true);
-        lv_obj_set_ext_click_area(link, 12);
+        lv_obj_set_ext_click_area(link, nk_px(12));
         lv_obj_add_event_cb(link, on_open_advice_clicked, LV_EVENT_CLICKED, NULL);
     }
 
@@ -630,18 +632,25 @@ bool nk_modal_is_open(void) {
 
 static lv_obj_t *create_modal_sheet(const char *title_text) {
     nk_modal_close();
+    int32_t top_i = 0, bot_i = 0, left_i = 0, right_i = 0;
+    nk_ui_get_safe_insets(&top_i, &bot_i, &left_i, &right_i);
+
     s_modal_root = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(s_modal_root);
     lv_obj_set_size(s_modal_root, LV_PCT(100), LV_PCT(100));
     lv_obj_set_style_bg_color(s_modal_root, NK_BG, 0);
     lv_obj_set_style_bg_opa(s_modal_root, LV_OPA_90, 0);
     lv_obj_set_style_border_width(s_modal_root, 0, 0);
-    lv_obj_set_style_pad_all(s_modal_root, NK_PAGE_PAD, 0);
+    lv_obj_set_style_pad_top(s_modal_root, top_i + nk_px(NK_PAGE_PAD), 0);
+    lv_obj_set_style_pad_bottom(s_modal_root, bot_i + nk_px(NK_PAGE_PAD), 0);
+    lv_obj_set_style_pad_left(s_modal_root, left_i + nk_px(NK_PAGE_PAD), 0);
+    lv_obj_set_style_pad_right(s_modal_root, right_i + nk_px(NK_PAGE_PAD), 0);
     lv_obj_set_flex_flow(s_modal_root, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(s_modal_root, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
 
     lv_obj_t *panel = nk_card(s_modal_root);
-    nk_text(panel, title_text, NK_FS_TITLE, true, NK_INK);
+    nk_wrap_text(panel, title_text, NK_FS_TITLE, true, NK_INK);
     return panel;
 }
 
@@ -723,7 +732,7 @@ void nk_open_morning_summary_nt04(void) {
     nk_wrap_text(panel, "計測を終えました。今朝の目覚めはいかがですか？（飛ばすこともできます）",
                  NK_FS_BODY, false, NK_INK_2);
     lv_obj_t *row = nk_box(panel, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(row, 8, 0);
+    lv_obj_set_style_pad_column(row, nk_px(8), 0);
 
     static const char *const k_moods[3] = {"すっきり", "ふつう", "ねむい"};
     for (int i = 0; i < 3; i++) {
@@ -741,7 +750,7 @@ void nk_open_mood_picker(void) {
     nk_wrap_text(panel, "今朝の目覚めの気分を選べます（スコアには影響しません）。", NK_FS_SMALL,
                  false, NK_INK_2);
     lv_obj_t *row = nk_box(panel, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(row, 8, 0);
+    lv_obj_set_style_pad_column(row, nk_px(8), 0);
 
     static const char *const k_moods[3] = {"すっきり", "ふつう", "ねむい"};
     for (int i = 0; i < 3; i++) {

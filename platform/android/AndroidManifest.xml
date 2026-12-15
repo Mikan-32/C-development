@@ -37,6 +37,7 @@
     <application
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
+        android:theme="@style/Theme.Nemunoki"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/nk_data_extraction_rules"
         android:hardwareAccelerated="true">
@@ -44,6 +45,9 @@
         <activity
             android:name=".platform.MainActivity"
             android:label="@string/app_name"
+            android:theme="@style/Theme.Nemunoki"
+            android:screenOrientation="portrait"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustNothing"
             android:alwaysRetainTaskState="true"
             android:launchMode="singleInstance"
             android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"

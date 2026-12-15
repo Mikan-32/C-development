@@ -36,11 +36,13 @@
 #define LV_FONT_MONTSERRAT_16       1
 #define LV_FONT_MONTSERRAT_20       1
 #define LV_FONT_MONTSERRAT_28       1
+#define LV_FONT_MONTSERRAT_36       1
 #define LV_FONT_MONTSERRAT_40       1
+#define LV_FONT_MONTSERRAT_48       1
 #define LV_FONT_DEFAULT             LV_FONT_DEFAULT_MONTSERRAT_14
 #define LV_USE_TINY_TTF             1
 #define LV_TINY_TTF_FILE_SUPPORT    0 /* フォントはアプリがメモリに読み込んで渡す */
-#define LV_TINY_TTF_CACHE_GLYPH_CNT 256
+#define LV_TINY_TTF_CACHE_GLYPH_CNT 512
 
 /* ---- テーマ ---- */
 #define LV_USE_THEME_DEFAULT             1

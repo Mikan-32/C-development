@@ -30,7 +30,7 @@ static void axis_label(lv_obj_t *parent, const char *text, int32_t x, int32_t y,
 }
 
 static lv_obj_t *plot_area(lv_obj_t *parent, int32_t h) {
-    lv_obj_t *area = nk_rect(parent, NK_CARD_INNER_W, h, NK_CARD, 0);
+    lv_obj_t *area = nk_rect(parent, nk_card_inner_w(), h, NK_CARD, 0);
     lv_obj_set_style_bg_opa(area, LV_OPA_TRANSP, 0);
     return area;
 }
@@ -38,11 +38,11 @@ static lv_obj_t *plot_area(lv_obj_t *parent, int32_t h) {
 static void legend_item(lv_obj_t *parent, lv_color_t color, const char *text, bool outline) {
     lv_obj_t *item = nk_box(parent, LV_FLEX_FLOW_ROW);
     lv_obj_set_width(item, LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_column(item, 4, 0);
-    lv_obj_t *swatch = nk_rect(item, 12, 12, color, 2);
+    lv_obj_set_style_pad_column(item, nk_px(4), 0);
+    lv_obj_t *swatch = nk_rect(item, nk_px(12), nk_px(12), color, nk_px(2));
     if (outline) {
         lv_obj_set_style_bg_opa(swatch, LV_OPA_TRANSP, 0);
-        lv_obj_set_style_border_width(swatch, 1, 0);
+        lv_obj_set_style_border_width(swatch, nk_px(1), 0);
         lv_obj_set_style_border_color(swatch, NK_INK_3, 0);
     }
     nk_text(item, text, NK_FS_CAPTION, false, NK_INK_2);
@@ -68,7 +68,7 @@ static void interactive_day_pager(lv_obj_t *parent, const char *text) {
     lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_ver(bar, 10, 0);
+    lv_obj_set_style_pad_ver(bar, nk_px(10), 0);
 
     bool can_prev = nk_ui_store_can_prev();
     bool can_next = nk_ui_store_can_next();
@@ -76,7 +76,7 @@ static void interactive_day_pager(lv_obj_t *parent, const char *text) {
     lv_obj_t *prev = nk_text(bar, "<", NK_FS_TITLE, true, can_prev ? NK_INK : NK_CARD_2);
     if (can_prev) {
         lv_obj_set_clickable(prev, true);
-        lv_obj_set_ext_click_area(prev, 14);
+        lv_obj_set_ext_click_area(prev, nk_px(14));
         lv_obj_add_event_cb(prev, on_prev_day_clicked, LV_EVENT_CLICKED, NULL);
     }
 
@@ -88,7 +88,7 @@ static void interactive_day_pager(lv_obj_t *parent, const char *text) {
     lv_obj_t *next = nk_text(bar, ">", NK_FS_TITLE, true, can_next ? NK_INK : NK_CARD_2);
     if (can_next) {
         lv_obj_set_clickable(next, true);
-        lv_obj_set_ext_click_area(next, 14);
+        lv_obj_set_ext_click_area(next, nk_px(14));
         lv_obj_add_event_cb(next, on_next_day_clicked, LV_EVENT_CLICKED, NULL);
     }
 }
@@ -139,7 +139,7 @@ void nk_build_record_day(lv_obj_t *page) {
 
     /* 3 睡眠スコア */
     lv_obj_t *score = nk_card(page);
-    lv_obj_set_style_border_width(score, 2, 0);
+    lv_obj_set_style_border_width(score, nk_px(2), 0);
     lv_obj_set_style_border_color(score, NK_SERIES, 0);
     nk_text(score, "睡眠スコア", NK_FS_BODY, false, NK_INK_2);
 
@@ -167,9 +167,10 @@ void nk_build_record_day(lv_obj_t *page) {
     lv_obj_t *stages = nk_card(page);
     nk_card_title(stages, "睡眠段階の概要", "1時間ごとに区切る");
     nk_hypnogram_band(stages, rec);
-    lv_obj_t *legend = nk_box(stages, LV_FLEX_FLOW_ROW);
+    lv_obj_t *legend = nk_box(stages, LV_FLEX_FLOW_ROW_WRAP);
     lv_obj_set_flex_align(legend, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(legend, 12, 0);
+    lv_obj_set_style_pad_column(legend, nk_px(12), 0);
+    lv_obj_set_style_pad_row(legend, nk_px(4), 0);
     legend_item(legend, NK_LIGHT, "浅い睡眠", false);
     legend_item(legend, NK_DEEP, "深い睡眠", false);
     legend_item(legend, NK_WAKE, "覚醒", false);
@@ -186,7 +187,7 @@ void nk_build_record_day(lv_obj_t *page) {
 /* ---------------------------------------------------------------- 週 */
 
 static int32_t day_center(int day) {
-    return (2 * day + 1) * NK_CARD_INNER_W / (2 * DAYS);
+    return (2 * day + 1) * nk_card_inner_w() / (2 * DAYS);
 }
 
 static void day_labels(lv_obj_t *area, int32_t y) {
@@ -213,12 +214,12 @@ static void interactive_week_pager(lv_obj_t *parent, const char *text) {
     lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_ver(bar, 10, 0);
+    lv_obj_set_style_pad_ver(bar, nk_px(10), 0);
 
     bool can_next = nk_ui_store_can_next_week();
     lv_obj_t *prev = nk_text(bar, "<", NK_FS_TITLE, true, NK_INK);
     lv_obj_set_clickable(prev, true);
-    lv_obj_set_ext_click_area(prev, 14);
+    lv_obj_set_ext_click_area(prev, nk_px(14));
     lv_obj_add_event_cb(prev, on_prev_week_clicked, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *title = nk_text(
@@ -229,7 +230,7 @@ static void interactive_week_pager(lv_obj_t *parent, const char *text) {
     lv_obj_t *next = nk_text(bar, ">", NK_FS_TITLE, true, can_next ? NK_INK : NK_CARD_2);
     if (can_next) {
         lv_obj_set_clickable(next, true);
-        lv_obj_set_ext_click_area(next, 14);
+        lv_obj_set_ext_click_area(next, nk_px(14));
         lv_obj_add_event_cb(next, on_next_week_clicked, LV_EVENT_CLICKED, NULL);
     }
 }
@@ -262,16 +263,19 @@ static void map_week_records(const nk_sleep_record *out_week[DAYS], int out_indi
 
 static void sleep_bars(lv_obj_t *card, const nk_sleep_record *const week[DAYS],
                        const int indices[DAYS]) {
-    const int32_t h = 110; /* 縦軸は 0〜10 時間（600分）で固定 */
-    lv_obj_t *area = plot_area(card, h + 22);
+    const int32_t h = nk_px(110); /* 縦軸は 0〜10 時間（600分）で固定 */
+    const int32_t inner_w = nk_card_inner_w();
+    const int32_t bar_w = nk_px(26);
+    lv_obj_t *area = plot_area(card, h + nk_px(22));
 
     for (int i = 0; i < DAYS; i++) {
         const nk_sleep_record *rec = week[i];
         if (rec == NULL || rec->quality == NK_QUALITY_FAILED) {
             /* 記録なし日の点線枠 */
-            lv_obj_t *empty = nk_rect(area, 26, 68, NK_CARD, 6);
-            lv_obj_set_pos(empty, day_center(i) - 13, h - 68);
-            lv_obj_set_style_border_width(empty, 1, 0);
+            int32_t empty_h = nk_px(68);
+            lv_obj_t *empty = nk_rect(area, bar_w, empty_h, NK_CARD, nk_px(6));
+            lv_obj_set_pos(empty, day_center(i) - bar_w / 2, h - empty_h);
+            lv_obj_set_style_border_width(empty, nk_px(1), 0);
             lv_obj_set_style_border_color(empty, NK_INK_3, 0);
             lv_obj_center(nk_text(empty, "記録\nなし", NK_FS_CAPTION, false, NK_INK_3));
             continue;
@@ -280,8 +284,8 @@ static void sleep_bars(lv_obj_t *card, const nk_sleep_record *const week[DAYS],
         if (bar_h > h) {
             bar_h = h;
         }
-        lv_obj_t *bar = nk_rect(area, 26, bar_h, NK_SERIES, 4);
-        lv_obj_set_pos(bar, day_center(i) - 13, h - bar_h);
+        lv_obj_t *bar = nk_rect(area, bar_w, bar_h, NK_SERIES, nk_px(4));
+        lv_obj_set_pos(bar, day_center(i) - bar_w / 2, h - bar_h);
         if (rec->quality == NK_QUALITY_INSUFFICIENT) {
             lv_obj_set_style_bg_opa(bar, LV_OPA_40, 0);
         }
@@ -293,22 +297,22 @@ static void sleep_bars(lv_obj_t *card, const nk_sleep_record *const week[DAYS],
     int32_t goal_y = h - nk_ui_store_goal_sleep_min() * h / 600;
     s_goal_line[0].x = 0;
     s_goal_line[0].y = goal_y;
-    s_goal_line[1].x = NK_CARD_INNER_W;
+    s_goal_line[1].x = inner_w;
     s_goal_line[1].y = goal_y;
     lv_obj_t *goal = lv_line_create(area);
     lv_line_set_points(goal, s_goal_line, 2);
-    lv_obj_set_style_line_width(goal, 2, 0);
+    lv_obj_set_style_line_width(goal, nk_px(2), 0);
     lv_obj_set_style_line_color(goal, NK_INK_2, 0);
-    lv_obj_set_style_line_dash_width(goal, 5, 0);
-    lv_obj_set_style_line_dash_gap(goal, 4, 0);
-    axis_label(area, "目標 7時間", NK_CARD_INNER_W, goal_y - 18, 1);
-    day_labels(area, h + 6);
+    lv_obj_set_style_line_dash_width(goal, nk_px(5), 0);
+    lv_obj_set_style_line_dash_gap(goal, nk_px(4), 0);
+    axis_label(area, "目標 7時間", inner_w, goal_y - nk_px(18), 1);
+    day_labels(area, h + nk_px(6));
 }
 
 static void score_line(lv_obj_t *card, const nk_sleep_record *const week[DAYS],
                        const int indices[DAYS]) {
-    const int32_t h = 90; /* 縦軸は 50〜100 点 */
-    lv_obj_t *area = plot_area(card, h + 22);
+    const int32_t h = nk_px(90); /* 縦軸は 50〜100 点 */
+    lv_obj_t *area = plot_area(card, h + nk_px(22));
     int count = 0;
     int dot_indices[DAYS];
     bool dot_ref[DAYS];
@@ -329,24 +333,26 @@ static void score_line(lv_obj_t *card, const nk_sleep_record *const week[DAYS],
     if (count >= 2) {
         lv_obj_t *line = lv_line_create(area);
         lv_line_set_points(line, s_score_line, (uint32_t)count);
-        lv_obj_set_style_line_width(line, 3, 0);
+        lv_obj_set_style_line_width(line, nk_px(3), 0);
         lv_obj_set_style_line_color(line, NK_SERIES, 0);
         lv_obj_set_style_line_rounded(line, true, 0);
     }
 
+    int32_t dot_sz = nk_px(14);
     for (int i = 0; i < count; i++) {
-        lv_obj_t *dot = nk_rect(area, 14, 14, NK_SERIES, LV_RADIUS_CIRCLE);
-        lv_obj_set_pos(dot, (int32_t)s_score_line[i].x - 7, (int32_t)s_score_line[i].y - 7);
+        lv_obj_t *dot = nk_rect(area, dot_sz, dot_sz, NK_SERIES, LV_RADIUS_CIRCLE);
+        lv_obj_set_pos(dot, (int32_t)s_score_line[i].x - dot_sz / 2,
+                       (int32_t)s_score_line[i].y - dot_sz / 2);
         if (dot_ref[i]) {
             lv_obj_set_style_bg_color(dot, NK_CARD, 0);
-            lv_obj_set_style_border_width(dot, 2, 0);
+            lv_obj_set_style_border_width(dot, nk_px(2), 0);
             lv_obj_set_style_border_color(dot, NK_SERIES, 0);
         }
         lv_obj_set_clickable(dot, true);
         lv_obj_add_event_cb(dot, on_week_day_tapped, LV_EVENT_CLICKED,
                             (void *)(intptr_t)dot_indices[i]);
     }
-    day_labels(area, h + 6);
+    day_labels(area, h + nk_px(6));
 }
 
 void nk_build_record_week(lv_obj_t *page) {
@@ -389,7 +395,7 @@ void nk_build_record_week(lv_obj_t *page) {
     /* 3 継続記録 */
     lv_obj_t *streak = nk_card(page);
     lv_obj_set_flex_flow(streak, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(streak, 12, 0);
+    lv_obj_set_style_pad_column(streak, nk_px(12), 0);
     nk_text(streak, "継続記録", NK_FS_BODY, false, NK_INK_2);
     char streak_buf[24];
     int streak_days = (app.debug_state == NK_UX7_NOT_ENOUGH_NIGHTS) ? 2 : nk_ui_store_streak_days();
@@ -458,10 +464,10 @@ void nk_build_record_week(lv_obj_t *page) {
     for (int i = 0; i < DAYS; i++) {
         const nk_sleep_record *drec = week[i];
         lv_obj_t *lrow = nk_box(list_card, LV_FLEX_FLOW_ROW);
-        lv_obj_set_style_pad_ver(lrow, 8, 0);
+        lv_obj_set_style_pad_ver(lrow, nk_px(8), 0);
         if (i > 0) {
             lv_obj_set_style_border_side(lrow, LV_BORDER_SIDE_TOP, 0);
-            lv_obj_set_style_border_width(lrow, 1, 0);
+            lv_obj_set_style_border_width(lrow, nk_px(1), 0);
             lv_obj_set_style_border_color(lrow, NK_CARD_2, 0);
         }
         if (drec == NULL) {
@@ -506,10 +512,10 @@ static void breakdown(lv_obj_t *card, const nk_sleep_record *rec) {
     for (int i = 0; i < 5; i++) {
         lv_color_t color = (i == lowest) ? NK_SERIOUS : NK_SERIES;
         lv_obj_t *row = nk_box(card, LV_FLEX_FLOW_ROW);
-        lv_obj_set_width(nk_text(row, k_names[i], NK_FS_SMALL, false, NK_INK_2), 64);
+        lv_obj_set_width(nk_text(row, k_names[i], NK_FS_SMALL, false, NK_INK_2), nk_px(64));
 
         lv_obj_t *bar = lv_bar_create(row);
-        lv_obj_set_height(bar, 10);
+        lv_obj_set_height(bar, nk_px(10));
         lv_obj_set_flex_grow(bar, 1);
         lv_bar_set_range(bar, 0, k_max[i]);
         lv_bar_set_value(bar, rec->sub_scores[i], LV_ANIM_OFF);
@@ -519,7 +525,7 @@ static void breakdown(lv_obj_t *card, const nk_sleep_record *rec) {
         char text[16];
         lv_snprintf(text, sizeof(text), "%d／%d", (int)rec->sub_scores[i], (int)k_max[i]);
         lv_obj_t *value = nk_text(row, text, NK_FS_SMALL, false, NK_INK_2);
-        lv_obj_set_width(value, 48);
+        lv_obj_set_width(value, nk_px(48));
         lv_obj_set_style_text_align(value, LV_TEXT_ALIGN_RIGHT, 0);
     }
 
@@ -601,7 +607,7 @@ void nk_build_record_detail(lv_obj_t *page) {
     if (rec->quality != NK_QUALITY_FAILED) {
         bool is_ref = (rec->quality == NK_QUALITY_INSUFFICIENT);
         lv_obj_t *score = nk_card(page);
-        lv_obj_set_style_border_width(score, 2, 0);
+        lv_obj_set_style_border_width(score, nk_px(2), 0);
         lv_obj_set_style_border_color(score, is_ref ? NK_WARN : NK_SERIES, 0);
         lv_obj_t *top = nk_box(score, LV_FLEX_FLOW_ROW);
         nk_text(top, "睡眠スコア", NK_FS_BODY, false, NK_INK_2);
@@ -610,7 +616,7 @@ void nk_build_record_detail(lv_obj_t *page) {
         lv_obj_t *body = nk_box(score, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(body, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
                               LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_column(body, 20, 0);
+        lv_obj_set_style_pad_column(body, nk_px(20), 0);
         nk_ring_styled(body, 84, rec->score >= 0 ? rec->score : 0, is_ref);
 
         lv_obj_t *facts = nk_box(body, LV_FLEX_FLOW_COLUMN);
@@ -619,7 +625,7 @@ void nk_build_record_detail(lv_obj_t *page) {
         nk_ui_format_duration(rec->sleep_min, sleep_str_top, sizeof(sleep_str_top));
         char line1[48];
         lv_snprintf(line1, sizeof(line1), "睡眠時間  %s", sleep_str_top);
-        nk_text(facts, line1, NK_FS_BODY, true, NK_INK);
+        nk_wrap_text(facts, line1, NK_FS_BODY, true, NK_INK);
 
         char line2[48];
         if (rec->score_diff == 999 || is_ref) {
@@ -627,7 +633,7 @@ void nk_build_record_detail(lv_obj_t *page) {
         } else {
             lv_snprintf(line2, sizeof(line2), "前日比  %+d点", (int)rec->score_diff);
         }
-        nk_text(facts, line2, NK_FS_BODY, true, NK_INK);
+        nk_wrap_text(facts, line2, NK_FS_BODY, true, NK_INK);
         breakdown(score, rec);
     }
 
@@ -640,25 +646,25 @@ void nk_build_record_detail(lv_obj_t *page) {
     nk_hypnogram_detail(stages, rec);
     if (rec->gap_from_min >= 0 && rec->gap_to_min > rec->gap_from_min) {
         lv_obj_t *gap_line = nk_box(stages, LV_FLEX_FLOW_ROW);
-        lv_obj_set_style_pad_ver(gap_line, 4, 0);
+        lv_obj_set_style_pad_ver(gap_line, nk_px(4), 0);
         char q04_short[80];
         nk_ux7_format_q04("3:10", "4:40", false, q04_short, sizeof(q04_short));
         lv_obj_set_flex_grow(nk_wrap_text(gap_line, q04_short, NK_FS_SMALL, true, NK_INK), 1);
         lv_obj_t *reason_link = nk_text(gap_line, "理由を見る ›", NK_FS_SMALL, true, NK_BRAND);
         lv_obj_set_clickable(reason_link, true);
-        lv_obj_set_ext_click_area(reason_link, 12);
+        lv_obj_set_ext_click_area(reason_link, nk_px(12));
         lv_obj_add_event_cb(reason_link, on_detail_gap_reasons_clicked, LV_EVENT_CLICKED, NULL);
     }
     lv_obj_t *ev_legend = nk_box(stages, LV_FLEX_FLOW_ROW_WRAP);
-    lv_obj_set_style_pad_column(ev_legend, 10, 0);
-    lv_obj_set_style_pad_row(ev_legend, 4, 0);
+    lv_obj_set_style_pad_column(ev_legend, nk_px(10), 0);
+    lv_obj_set_style_pad_row(ev_legend, nk_px(4), 0);
     legend_item(ev_legend, NK_SERIES, "寝返り", false);
     legend_item(ev_legend, NK_SERIOUS, "いびき", false);
     legend_item(ev_legend, NK_WARN, "大きな音", false);
     legend_item(ev_legend, NK_LIGHT, "サウンド", false);
     legend_item(ev_legend, NK_GOOD, "カーテン", false);
     legend_item(ev_legend, NK_BRAND, "アラーム", false);
-    nk_text(stages, "横軸は時刻（1時間ごと）。取得なしは斜線", NK_FS_CAPTION, false, NK_INK_3);
+    nk_wrap_text(stages, "横軸は時刻（1時間ごと）。取得なしは斜線", NK_FS_CAPTION, false, NK_INK_3);
 
     /* 5 指標の表 */
     char tib_str[32], sol_str[24], waso_str[32], eff_str[16], deep_str[32], light_str[32],
@@ -688,12 +694,24 @@ void nk_build_record_detail(lv_obj_t *page) {
     lv_obj_t *grid = nk_box(table, LV_FLEX_FLOW_ROW_WRAP);
     lv_obj_set_flex_align(grid, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_column(grid, 0, 0);
-    lv_obj_set_style_pad_row(grid, 10, 0);
+    lv_obj_set_style_pad_row(grid, nk_px(10), 0);
     for (int i = 0; i < 10; i++) {
-        lv_obj_set_width(nk_stat(grid, metrics[i][0], metrics[i][1], false), LV_PCT(50));
+        lv_obj_t *cell = nk_stat(grid, metrics[i][0], metrics[i][1], false);
+        lv_obj_set_width(cell, LV_PCT(50));
+        lv_obj_set_style_pad_right(cell, nk_px(8), 0);
+        lv_obj_t *cap = lv_obj_get_child(cell, 0);
+        lv_obj_t *val = lv_obj_get_child(cell, 1);
+        if (cap != NULL) {
+            lv_obj_set_width(cap, LV_PCT(100));
+            lv_label_set_long_mode(cap, LV_LABEL_LONG_MODE_WRAP);
+        }
+        if (val != NULL) {
+            lv_obj_set_width(val, LV_PCT(100));
+            lv_label_set_long_mode(val, LV_LABEL_LONG_MODE_WRAP);
+        }
     }
-    nk_text(table, "推定の項目には「推定」の札。取れない項目は理由つき", NK_FS_CAPTION, false,
-            NK_INK_3);
+    nk_wrap_text(table, "推定の項目には「推定」の札。取れない項目は理由つき", NK_FS_CAPTION, false,
+                 NK_INK_3);
 
     /* 6 取得状況 */
     lv_obj_t *capture = nk_card(page);
@@ -706,7 +724,7 @@ void nk_build_record_detail(lv_obj_t *page) {
     lv_obj_t *measured = nk_box(capture, LV_FLEX_FLOW_ROW);
     nk_text(measured, "計測できた時間", NK_FS_SMALL, false, NK_INK_2);
     nk_text(measured, meas_buf, NK_FS_SMALL, true, NK_INK);
-    nk_rect(capture, LV_PCT(100), 8, NK_SERIES, 4);
+    nk_rect(capture, LV_PCT(100), nk_px(8), NK_SERIES, nk_px(4));
 
     lv_obj_t *missing = nk_box(capture, LV_FLEX_FLOW_ROW);
     nk_text(missing, "取得できなかった区間", NK_FS_SMALL, false, NK_INK_2);

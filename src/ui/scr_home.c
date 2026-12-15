@@ -26,7 +26,9 @@ static void fact(lv_obj_t *parent, const char *caption, const char *value) {
     lv_obj_t *row = nk_box(parent, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     nk_text(row, caption, NK_FS_SMALL, false, NK_INK_2);
-    nk_text(row, value, NK_FS_BODY + 1, true, NK_INK);
+    lv_obj_t *val = nk_text(row, value, NK_FS_BODY + 1, true, NK_INK);
+    lv_obj_set_flex_grow(val, 1);
+    lv_label_set_long_mode(val, LV_LABEL_LONG_MODE_WRAP);
 }
 
 static void on_help_clicked(lv_event_t *e) {
@@ -136,11 +138,11 @@ void nk_build_home(lv_obj_t *page) {
             (!is_empty_first && latest != NULL) ? latest->morning_title : "まだ記録がありません",
             NK_FS_SMALL, false, NK_INK_2);
 
-    lv_obj_t *help = nk_rect(head, 36, 36, NK_BG, LV_RADIUS_CIRCLE);
-    lv_obj_set_style_border_width(help, 2, 0);
+    lv_obj_t *help = nk_rect(head, nk_px(36), nk_px(36), NK_BG, LV_RADIUS_CIRCLE);
+    lv_obj_set_style_border_width(help, nk_px(2), 0);
     lv_obj_set_style_border_color(help, NK_INK_2, 0);
     lv_obj_set_clickable(help, true);
-    lv_obj_set_ext_click_area(help, 8);
+    lv_obj_set_ext_click_area(help, nk_px(8));
     lv_obj_add_event_cb(help, on_help_clicked, LV_EVENT_CLICKED, NULL);
     lv_obj_center(nk_text(help, "?", NK_FS_TITLE, true, NK_INK_2));
 
@@ -177,7 +179,7 @@ void nk_build_home(lv_obj_t *page) {
         nk_on_click_open(nk_button(page, "詳しく見る", false), NK_UI_RECORD_DETAIL);
     } else {
         lv_obj_t *score = nk_card(page);
-        lv_obj_set_style_border_width(score, 2, 0);
+        lv_obj_set_style_border_width(score, nk_px(2), 0);
         lv_obj_set_style_border_color(score, is_insufficient ? NK_WARN : NK_SERIES, 0);
         if (dim_previous) {
             /* UX-7：分析中・分析失敗のあいだは前回の結果を薄く残す */
@@ -197,12 +199,12 @@ void nk_build_home(lv_obj_t *page) {
         lv_obj_t *body = nk_box(score, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(body, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
                               LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_column(body, 20, 0);
+        lv_obj_set_style_pad_column(body, nk_px(20), 0);
         nk_ring_styled(body, 96, latest->score >= 0 ? latest->score : 0, is_insufficient);
 
         lv_obj_t *facts = nk_box(body, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_grow(facts, 1);
-        lv_obj_set_style_pad_row(facts, 6, 0);
+        lv_obj_set_style_pad_row(facts, nk_px(6), 0);
 
         char sleep_buf[32];
         nk_ui_format_duration(latest->sleep_min, sleep_buf, sizeof(sleep_buf));
@@ -210,7 +212,7 @@ void nk_build_home(lv_obj_t *page) {
 
         char span_buf[32];
         lv_snprintf(span_buf, sizeof(span_buf), "%s → %s", latest->bedtime, latest->wake_time);
-        nk_text(facts, span_buf, NK_FS_BODY, false, NK_INK_2);
+        nk_wrap_text(facts, span_buf, NK_FS_BODY, false, NK_INK_2);
 
         char diff_buf[32];
         if (latest->score_diff == 999 || is_insufficient) {
@@ -226,16 +228,16 @@ void nk_build_home(lv_obj_t *page) {
         /* ST-PARTIAL-GAP：一部欠損がある場合は取得状況に 1 行＋「理由を見る」 */
         if (latest->gap_from_min >= 0 || app.debug_state == NK_UX7_PARTIAL_GAP) {
             lv_obj_t *gap_row = nk_box(score, LV_FLEX_FLOW_ROW);
-            lv_obj_set_style_pad_top(gap_row, 6, 0);
+            lv_obj_set_style_pad_top(gap_row, nk_px(6), 0);
             lv_obj_set_style_border_side(gap_row, LV_BORDER_SIDE_TOP, 0);
-            lv_obj_set_style_border_width(gap_row, 1, 0);
+            lv_obj_set_style_border_width(gap_row, nk_px(1), 0);
             lv_obj_set_style_border_color(gap_row, NK_CARD_2, 0);
             char gap_txt[80];
             nk_ux7_format_q04("3:10", "4:40", false, gap_txt, sizeof(gap_txt));
             lv_obj_set_flex_grow(nk_wrap_text(gap_row, gap_txt, NK_FS_SMALL, false, NK_INK_2), 1);
             lv_obj_t *rlink = nk_text(gap_row, "理由を見る ›", NK_FS_SMALL, true, NK_BRAND);
             lv_obj_set_clickable(rlink, true);
-            lv_obj_set_ext_click_area(rlink, 12);
+            lv_obj_set_ext_click_area(rlink, nk_px(12));
             lv_obj_add_event_cb(rlink, on_open_gap_reasons_clicked, LV_EVENT_CLICKED, NULL);
         }
 
@@ -286,7 +288,7 @@ void nk_build_home(lv_obj_t *page) {
     char goal_buf[32];
     lv_snprintf(goal_buf, sizeof(goal_buf), "就寝 %s", nk_ui_store_goal_bedtime());
     nk_stat(tonight, "今夜の目標", goal_buf, true);
-    nk_rect(tonight, 1, 40, NK_CARD_2, 0);
+    nk_rect(tonight, nk_px(1), nk_px(40), NK_CARD_2, 0);
     lv_obj_t *device = nk_stat(tonight, "機器の接続状態", conn_txt, true);
     lv_obj_set_style_text_color(lv_obj_get_child(device, 1), conn_col, 0);
     nk_on_click_open(device, NK_UI_BEDROOM);
@@ -294,7 +296,7 @@ void nk_build_home(lv_obj_t *page) {
     /* 8 カーテン操作（実制御・失敗や未確認を「成功」と見せない） */
     bool c_pending = (csnap.op_state == NK_CURTAIN_OP_PENDING);
     lv_obj_t *curtain = nk_box(page, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(curtain, 12, 0);
+    lv_obj_set_style_pad_column(curtain, nk_px(12), 0);
 
     lv_obj_t *open_btn = nk_button(curtain, "開ける", false);
     lv_obj_set_flex_grow(open_btn, 1);

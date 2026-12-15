@@ -85,7 +85,7 @@ void nk_build_debug(lv_obj_t *page) {
     nk_text(clk_card, clk_line, NK_FS_BODY, true, NK_INK);
 
     lv_obj_t *ff_row = nk_box(clk_card, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(ff_row, 6, 0);
+    lv_obj_set_style_pad_column(ff_row, nk_px(6), 0);
     static const struct {
         const char *lbl;
         int mins;
@@ -93,26 +93,26 @@ void nk_build_debug(lv_obj_t *page) {
     for (int i = 0; i < 3; i++) {
         lv_obj_t *b = nk_button(ff_row, k_steps[i].lbl, false);
         lv_obj_set_flex_grow(b, 1);
-        lv_obj_set_height(b, 40);
+        lv_obj_set_height(b, nk_px(40));
         lv_obj_add_event_cb(b, on_ff_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)k_steps[i].mins);
     }
     lv_obj_t *b_rst = nk_button(clk_card, "時刻をリセット", false);
-    lv_obj_set_height(b_rst, 40);
+    lv_obj_set_height(b_rst, nk_px(40));
     lv_obj_add_event_cb(b_rst, on_clock_reset_clicked, LV_EVENT_CLICKED, NULL);
 
     /* 2 実行時の例外イベント模擬（SDL_PushEvent 経由） */
     lv_obj_t *sim_card = nk_card(page);
     nk_card_title(sim_card, "例外状態の模擬", "通常動作の確認用");
     lv_obj_t *b_int = nk_button(sim_card, "計測中断（SERVICE_KILLED）を発生", false);
-    lv_obj_set_height(b_int, 42);
+    lv_obj_set_height(b_int, nk_px(42));
     lv_obj_add_event_cb(b_int, on_sim_interrupt_clicked, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *b_af = nk_button(sim_card, "分析失敗（Q11）を発生", false);
-    lv_obj_set_height(b_af, 42);
+    lv_obj_set_height(b_af, nk_px(42));
     lv_obj_add_event_cb(b_af, on_sim_analysis_fail_clicked, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *b_bat = nk_button(sim_card, "電池残量 15%（充電なし）を模擬", false);
-    lv_obj_set_height(b_bat, 42);
+    lv_obj_set_height(b_bat, nk_px(42));
     lv_obj_add_event_cb(b_bat, on_sim_battery_low_clicked, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *b_norm = nk_button(sim_card, "デバッグ上書きを解除（通常モード）", true);
@@ -123,8 +123,8 @@ void nk_build_debug(lv_obj_t *page) {
     nk_card_title(sub_card, "AI-2 理由・カーテン失敗理由", "任意に切替");
     lv_obj_t *q_row = nk_box(sub_card, LV_FLEX_FLOW_ROW_WRAP);
     lv_obj_set_flex_align(q_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(q_row, 6, 0);
-    lv_obj_set_style_pad_column(q_row, 6, 0);
+    lv_obj_set_style_pad_row(q_row, nk_px(6), 0);
+    lv_obj_set_style_pad_column(q_row, nk_px(6), 0);
     static const int k_qs[] = {0, 2, 3, 4, 5, 6, 7, 8, 9};
     for (size_t i = 0; i < sizeof(k_qs) / sizeof(k_qs[0]); i++) {
         char q_lbl[12];
@@ -140,8 +140,8 @@ void nk_build_debug(lv_obj_t *page) {
 
     lv_obj_t *ce_row = nk_box(sub_card, LV_FLEX_FLOW_ROW_WRAP);
     lv_obj_set_flex_align(ce_row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(ce_row, 6, 0);
-    lv_obj_set_style_pad_column(ce_row, 6, 0);
+    lv_obj_set_style_pad_row(ce_row, nk_px(6), 0);
+    lv_obj_set_style_pad_column(ce_row, nk_px(6), 0);
     static const struct {
         const char *lbl;
         nk_curtain_api_error err;
@@ -166,15 +166,15 @@ void nk_build_debug(lv_obj_t *page) {
         }
         bool active = (app.debug_state == meta->id);
         lv_obj_t *row = nk_box(list_card, LV_FLEX_FLOW_ROW);
-        lv_obj_set_style_pad_ver(row, 8, 0);
-        lv_obj_set_style_pad_hor(row, 8, 0);
-        lv_obj_set_style_radius(row, 8, 0);
+        lv_obj_set_style_pad_ver(row, nk_px(8), 0);
+        lv_obj_set_style_pad_hor(row, nk_px(8), 0);
+        lv_obj_set_style_radius(row, nk_px(8), 0);
         if (active) {
             lv_obj_set_style_bg_color(row, NK_SELECT, 0);
             lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
         } else if (i > 0) {
             lv_obj_set_style_border_side(row, LV_BORDER_SIDE_TOP, 0);
-            lv_obj_set_style_border_width(row, 1, 0);
+            lv_obj_set_style_border_width(row, nk_px(1), 0);
             lv_obj_set_style_border_color(row, NK_CARD_2, 0);
         }
         lv_obj_t *col = nk_box(row, LV_FLEX_FLOW_COLUMN);

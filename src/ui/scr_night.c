@@ -23,8 +23,8 @@ static void check_line(lv_obj_t *card, const char *mark, lv_color_t color, const
     lv_obj_t *row = nk_box(card, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_t *sym = nk_text(row, mark, NK_FS_BODY, false, color);
-    lv_obj_set_style_text_font(sym, &lv_font_montserrat_14, 0);
-    lv_obj_set_width(sym, 18);
+    lv_obj_set_style_text_font(sym, nk_symbol_font(14), 0);
+    lv_obj_set_width(sym, nk_px(18));
     lv_obj_set_flex_grow(nk_wrap_text(row, text, NK_FS_SMALL + 1, false, NK_INK_2), 1);
 }
 
@@ -33,15 +33,16 @@ static void night_mode_toggle(lv_obj_t *parent, bool alarm_selected) {
     lv_obj_set_style_bg_color(row, NK_CARD, 0);
     lv_obj_set_style_bg_opa(row, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(row, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_pad_all(row, 4, 0);
-    lv_obj_set_style_pad_column(row, 4, 0);
+    lv_obj_set_style_pad_all(row, nk_px(4), 0);
+    lv_obj_set_style_pad_column(row, nk_px(4), 0);
 
     static const char *const k_labels[2] = {"♪ 音楽", "アラーム"};
     for (int i = 0; i < 2; i++) {
         bool selected = (i == 1) == alarm_selected;
-        lv_obj_t *half = nk_rect(row, 0, 38, selected ? NK_SELECT : NK_CARD, LV_RADIUS_CIRCLE);
+        lv_obj_t *half =
+            nk_rect(row, 0, nk_px(38), selected ? NK_SELECT : NK_CARD, LV_RADIUS_CIRCLE);
         lv_obj_set_flex_grow(half, 1);
-        lv_obj_set_style_border_width(half, selected ? 2 : 0, 0);
+        lv_obj_set_style_border_width(half, selected ? nk_px(2) : 0, 0);
         lv_obj_set_style_border_color(half, NK_SERIES, 0);
         lv_obj_center(
             nk_text(half, k_labels[i], NK_FS_BODY, selected, selected ? NK_INK : NK_INK_2));
@@ -83,19 +84,20 @@ static void sound_tiles(lv_obj_t *card) {
     static const char *const k_sounds[] = {"ホワイトノイズ", "雨", "ピンクノイズ", "波", "音楽",
                                            "ブラウンノイズ"};
     const int playing = 1;
+    const int32_t tile_w = (nk_card_inner_w() - nk_px(8)) / 2;
     lv_obj_t *grid = nk_box(card, LV_FLEX_FLOW_ROW_WRAP);
-    lv_obj_set_style_pad_row(grid, 8, 0);
+    lv_obj_set_style_pad_row(grid, nk_px(8), 0);
     for (int i = 0; i < 6; i++) {
         bool on = i == playing;
         lv_obj_t *tile = nk_box(grid, LV_FLEX_FLOW_COLUMN);
-        lv_obj_set_size(tile, (NK_CARD_INNER_W - 8) / 2, 56);
+        lv_obj_set_size(tile, tile_w, nk_px(56));
         lv_obj_set_flex_align(tile, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-        lv_obj_set_style_pad_hor(tile, 14, 0);
+        lv_obj_set_style_pad_hor(tile, nk_px(14), 0);
         lv_obj_set_style_pad_row(tile, 0, 0);
-        lv_obj_set_style_radius(tile, 12, 0);
+        lv_obj_set_style_radius(tile, nk_px(12), 0);
         lv_obj_set_style_bg_color(tile, on ? NK_SELECT : NK_CARD_2, 0);
         lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
-        lv_obj_set_style_border_width(tile, on ? 2 : 0, 0);
+        lv_obj_set_style_border_width(tile, on ? nk_px(2) : 0, 0);
         lv_obj_set_style_border_color(tile, NK_BRAND, 0);
         nk_text(tile, k_sounds[i], NK_FS_BODY, true, NK_INK);
         if (on) {
@@ -106,23 +108,24 @@ static void sound_tiles(lv_obj_t *card) {
 
 static void player(lv_obj_t *card) {
     lv_obj_t *row = nk_box(card, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(row, 14, 0);
-    lv_obj_t *pause = nk_rect(row, 52, 52, NK_BRAND, LV_RADIUS_CIRCLE);
+    lv_obj_set_style_pad_column(row, nk_px(14), 0);
+    lv_obj_t *pause = nk_rect(row, nk_px(52), nk_px(52), NK_BRAND, LV_RADIUS_CIRCLE);
     lv_obj_t *pause_lbl = nk_text(pause, LV_SYMBOL_PAUSE, NK_FS_TITLE, true, NK_BRAND_INK);
-    lv_obj_set_style_text_font(pause_lbl, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_font(pause_lbl, nk_symbol_font(20), 0);
     lv_obj_center(pause_lbl);
     lv_obj_t *vol_lbl = nk_text(row, LV_SYMBOL_VOLUME_MID, NK_FS_BODY, false, NK_INK_2);
-    lv_obj_set_style_text_font(vol_lbl, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_font(vol_lbl, nk_symbol_font(16), 0);
     lv_obj_t *volume = lv_slider_create(row);
-    lv_obj_set_height(volume, 6);
+    lv_obj_set_height(volume, nk_px(6));
     lv_obj_set_flex_grow(volume, 1);
     lv_slider_set_value(volume, 45, LV_ANIM_OFF);
     lv_obj_set_style_bg_color(volume, NK_CARD_2, LV_PART_MAIN);
     lv_obj_set_style_bg_color(volume, NK_BRAND, LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(volume, NK_INK, LV_PART_KNOB);
 
-    lv_obj_t *timers = nk_box(card, LV_FLEX_FLOW_ROW);
+    lv_obj_t *timers = nk_box(card, LV_FLEX_FLOW_ROW_WRAP);
     lv_obj_set_flex_align(timers, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(timers, nk_px(8), 0);
     nk_chip(timers, "15分", false);
     nk_chip(timers, "30分", true);
     nk_chip(timers, "60分", false);
@@ -203,7 +206,7 @@ void nk_build_night(lv_obj_t *page) {
 
     /* 入眠サウンド */
     lv_obj_t *sound = nk_card(page);
-    lv_obj_set_style_pad_row(sound, 12, 0);
+    lv_obj_set_style_pad_row(sound, nk_px(12), 0);
     nk_card_title(sound, "入眠サウンド", "タイマー 30分");
     sound_tiles(sound);
     player(sound);
@@ -275,8 +278,8 @@ void nk_build_tracking(lv_obj_t *page) {
     lv_obj_t *center = nk_box(page, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_grow(center, 1);
     lv_obj_set_flex_align(center, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_row(center, 18, 0);
-    lv_obj_set_style_pad_ver(center, 36, 0);
+    lv_obj_set_style_pad_row(center, nk_px(18), 0);
+    lv_obj_set_style_pad_ver(center, nk_px(36), 0);
 
     char clock_buf[16];
     if ((app.debug_state == NK_UX7_TRACKING || app.debug_state == NK_UX7_TRACKING_INTERRUPTED) &&
@@ -311,7 +314,7 @@ void nk_build_tracking(lv_obj_t *page) {
 
     /* 誤操作防止のため長押しで起床（UX-6 2 章） */
     lv_obj_t *wake_btn = nk_button(center, "起きた（長押し）", false);
-    lv_obj_set_size(wake_btn, 240, 56);
+    lv_obj_set_size(wake_btn, nk_px(240), nk_px(56));
     lv_obj_set_style_bg_color(wake_btn, lv_color_hex(0x13172B), 0);
     lv_obj_set_style_border_color(wake_btn, NK_NIGHT_INK, 0);
     lv_obj_set_style_text_color(lv_obj_get_child(wake_btn, 0), NK_INK, 0);
@@ -372,12 +375,13 @@ void nk_build_alarm_settings(lv_obj_t *page) {
     lv_obj_t *days_card = nk_card(page);
     nk_card_title(days_card, "曜日を選ぶ", "スヌーズ 5分・3回まで");
     lv_obj_t *wd_row = nk_box(days_card, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(wd_row, 4, 0);
+    lv_obj_set_style_pad_column(wd_row, nk_px(4), 0);
     static const char *const k_wds[7] = {"月", "火", "水", "木", "金", "土", "日"};
     for (int i = 0; i < 7; i++) {
         bool on = (i < 5);
-        lv_obj_t *c = nk_rect(wd_row, 38, 38, on ? NK_SELECT : NK_CARD_2, LV_RADIUS_CIRCLE);
-        lv_obj_set_style_border_width(c, on ? 2 : 0, 0);
+        lv_obj_t *c =
+            nk_rect(wd_row, nk_px(38), nk_px(38), on ? NK_SELECT : NK_CARD_2, LV_RADIUS_CIRCLE);
+        lv_obj_set_style_border_width(c, on ? nk_px(2) : 0, 0);
         lv_obj_set_style_border_color(c, NK_BRAND, 0);
         lv_obj_center(nk_text(c, k_wds[i], NK_FS_SMALL, on, on ? NK_INK : NK_INK_2));
     }

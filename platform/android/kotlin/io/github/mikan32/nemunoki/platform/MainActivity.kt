@@ -4,7 +4,11 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import org.libsdl.app.SDLActivity
 
 /**
@@ -12,12 +16,40 @@ import org.libsdl.app.SDLActivity
  * ここでは、起動理由を C に伝えることと、アラームのときにロック画面の上に表示することだけを行う。
  */
 class MainActivity : SDLActivity() {
+    private var backInvokedCallback: OnBackInvokedCallback? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // ライブラリの読み込みは SDL（super.onCreate）に任せる
         NativeBridge.init(applicationContext, loadNative = false)
         super.onCreate(savedInstanceState)
+        applyDarkSystemBars()
+        registerBackHandler()
         NativeBridge.attachActivity(this)
         handleLaunch(intent)
+    }
+
+    private fun registerBackHandler() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            val cb = OnBackInvokedCallback {
+                SDLActivity.onNativeKeyDown(KeyEvent.KEYCODE_BACK)
+                SDLActivity.onNativeKeyUp(KeyEvent.KEYCODE_BACK)
+            }
+            backInvokedCallback = cb
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                cb,
+            )
+        }
+    }
+
+    private fun applyDarkSystemBars() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.insetsController?.setSystemBarsAppearance(
+                0,
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+            )
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -26,7 +58,20 @@ class MainActivity : SDLActivity() {
         handleLaunch(intent)
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 && event.keyCode == KeyEvent.KEYCODE_BACK) {
+            // Android 13+ では KEYCODE_BACK の完了時に OnBackInvokedCallback が呼ばれるため、
+            // SDLSurface.onKey() との二重送信を防ぎ OnBackInvokedCallback へ一本化する。
+            return false
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            backInvokedCallback?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+            backInvokedCallback = null
+        }
         NativeBridge.detachActivity(this)
         super.onDestroy()
     }

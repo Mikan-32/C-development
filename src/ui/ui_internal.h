@@ -7,11 +7,14 @@
 #include "nk_theme.h"
 #include "ui.h"
 
-/* 部品の位置を計算で決めるときの幅（px） */
+/* 部品の位置を計算で決めるときの幅（論理 dp） */
 #define NK_SCREEN_W     390
 #define NK_PAGE_PAD     16
 #define NK_CARD_PAD     16
 #define NK_CARD_INNER_W (NK_SCREEN_W - 2 * NK_PAGE_PAD - 2 * NK_CARD_PAD)
+
+/* 実ディスプレイ幅とセーフエリアから算出したカード内幅（実 px） */
+int32_t nk_card_inner_w(void);
 
 /* 部品（part）と状態（state）を合わせたスタイルの指定 */
 #define NK_SEL(part, state) ((lv_style_selector_t)(part) | (lv_style_selector_t)(state))
@@ -83,5 +86,6 @@ void nk_build_bedroom(lv_obj_t *page);
 void nk_build_curtain_connect(lv_obj_t *page);
 void nk_build_automode_setup(lv_obj_t *page);
 void nk_build_debug(lv_obj_t *page);
+bool nk_settings_close_modals(void);
 
 #endif /* NK_UI_INTERNAL_H */

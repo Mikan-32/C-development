@@ -1,64 +1,61 @@
 #include "ui_font.h"
 
+#include "nk_theme.h"
+
+#include <SDL3/SDL.h>
 #include <stdio.h>
-#include <stdlib.h>
 
 static lv_font_t *s_jp_font = NULL;
-static uint8_t *s_font_buf = NULL;
+static void *s_font_buf = NULL;
+static bool s_owns_buf = false;
+
+bool nk_ui_font_init_memory(lv_display_t *disp, const void *ttf_data, size_t ttf_size,
+                            int32_t font_size) {
+    if (disp == NULL || ttf_data == NULL || ttf_size == 0) {
+        return false;
+    }
+
+    nk_ui_font_deinit();
+
+    int32_t scaled_size = nk_px(font_size);
+    if (scaled_size <= 0) {
+        scaled_size = nk_px(16);
+    }
+
+    s_jp_font = lv_tiny_ttf_create_data(ttf_data, ttf_size, scaled_size);
+    if (s_jp_font == NULL) {
+        SDL_Log("[Font Error] lv_tiny_ttf_create_data failed (size=%d)", (int)scaled_size);
+        return false;
+    }
+
+    lv_theme_t *th = lv_theme_default_init(disp, NK_BRAND, NK_SERIES, true, s_jp_font);
+    lv_display_set_theme(disp, th);
+    return true;
+}
 
 bool nk_ui_font_init(lv_display_t *disp, const char *ttf_path, int32_t font_size) {
     if (disp == NULL || ttf_path == NULL) {
         return false;
     }
 
-    FILE *fp = fopen(ttf_path, "rb");
-    if (fp == NULL) {
-        printf("[Font Error] File not found: %s\n", ttf_path);
+    size_t size = 0;
+    void *data = SDL_LoadFile(ttf_path, &size);
+    if (data == NULL || size == 0) {
+        SDL_Log("[Font Error] Failed to load %s: %s", ttf_path, SDL_GetError());
+        if (data != NULL) {
+            SDL_free(data);
+        }
         return false;
     }
 
-    fseek(fp, 0, SEEK_END);
-    long size = ftell(fp);
-    fseek(fp, 0, SEEK_SET);
-
-    if (size <= 0) {
-        printf("[Font Error] Invalid file size: %ld\n", size);
-        fclose(fp);
+    if (!nk_ui_font_init_memory(disp, data, size, font_size)) {
+        SDL_free(data);
         return false;
     }
 
-    s_font_buf = (uint8_t *)malloc((size_t)size);
-    if (s_font_buf == NULL) {
-        printf("[Font Error] malloc failed (%ld bytes)\n", size);
-        fclose(fp);
-        return false;
-    }
-
-    size_t read_size = fread(s_font_buf, 1, (size_t)size, fp);
-    fclose(fp);
-
-    if (read_size != (size_t)size) {
-        printf("[Font Error] fread failed\n");
-        free(s_font_buf);
-        s_font_buf = NULL;
-        return false;
-    }
-
-    s_jp_font = lv_tiny_ttf_create_data(s_font_buf, (size_t)size, font_size);
-    if (s_jp_font == NULL) {
-        printf(
-            "[Font Error] lv_tiny_ttf_create_data failed (Check LV_USE_TINY_TTF & LV_MEM_SIZE)\n");
-        free(s_font_buf);
-        s_font_buf = NULL;
-        return false;
-    }
-
-    printf("[Font OK] Loaded %s (%ld bytes)\n", ttf_path, size);
-
-    lv_theme_t *th = lv_theme_default_init(disp, lv_palette_main(LV_PALETTE_BLUE),
-                                           lv_palette_main(LV_PALETTE_GREY), false, s_jp_font);
-    lv_display_set_theme(disp, th);
-
+    s_font_buf = data;
+    s_owns_buf = true;
+    SDL_Log("[Font OK] Loaded %s (%zu bytes)", ttf_path, size);
     return true;
 }
 
@@ -67,8 +64,9 @@ void nk_ui_font_deinit(void) {
         lv_tiny_ttf_destroy(s_jp_font);
         s_jp_font = NULL;
     }
-    if (s_font_buf != NULL) {
-        free(s_font_buf);
-        s_font_buf = NULL;
+    if (s_owns_buf && s_font_buf != NULL) {
+        SDL_free(s_font_buf);
     }
+    s_font_buf = NULL;
+    s_owns_buf = false;
 }

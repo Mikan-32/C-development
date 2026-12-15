@@ -8,7 +8,9 @@
 #include "curtain.h"
 #include "data_session.h"
 #include "lvgl.h"
+#include "nk_app_state.h"
 #include "nk_db.h"
+#include "nk_events.h"
 #include "nk_theme.h"
 #include "nk_ui_store.h"
 #include "nk_widgets.h"
@@ -231,6 +233,54 @@ static void test_automode_screens_all_states_draw(void) {
     nk_automode_set_ops(NULL);
 }
 
+static int s_ime_calls = 0;
+static bool s_ime_last_active = false;
+
+static void on_test_ime_toggle(bool active, void *userdata) {
+    (void)userdata;
+    s_ime_calls++;
+    s_ime_last_active = active;
+}
+
+static void test_high_dpi_safe_area_and_ime_hooks(void) {
+    nk_theme_set_ui_scale(2.5f);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 2.5f, nk_theme_get_ui_scale());
+    TEST_ASSERT_EQUAL_INT32(25, nk_px(10));
+    TEST_ASSERT_EQUAL_INT32(0, nk_px(0));
+    TEST_ASSERT_EQUAL_INT32(-25, nk_px(-10));
+    nk_theme_set_ui_scale(1.0f);
+    TEST_ASSERT_EQUAL_INT32(10, nk_px(10));
+
+    nk_ui_set_safe_insets(120, 60, 0, 0);
+    int32_t t = -1, b = -1, l = -1, r = -1;
+    nk_ui_get_safe_insets(&t, &b, &l, &r);
+    TEST_ASSERT_EQUAL_INT32(120, t);
+    TEST_ASSERT_EQUAL_INT32(60, b);
+    TEST_ASSERT_EQUAL_INT32(0, l);
+    TEST_ASSERT_EQUAL_INT32(0, r);
+    nk_ui_set_safe_insets(0, 0, 0, 0);
+
+    s_ime_calls = 0;
+    s_ime_last_active = false;
+    nk_ui_set_text_input_handler(on_test_ime_toggle, NULL);
+    nk_ui_notify_text_input(true);
+    TEST_ASSERT_TRUE(s_ime_last_active);
+    TEST_ASSERT_EQUAL_INT(1, s_ime_calls);
+
+    /* 画面遷移で IME は必ず閉じる */
+    nk_ui_open(NK_UI_SETTINGS);
+    TEST_ASSERT_FALSE(s_ime_last_active);
+    TEST_ASSERT_EQUAL_INT(2, s_ime_calls);
+
+    /* バッテリー状態が変わらない連続リフレッシュでイベントが無限発火しないこと */
+    nk_app_state_refresh_battery();
+    uint32_t before_bat = nk_events_push_count(NK_EVENT_BATTERY_STATE);
+    nk_app_state_refresh_battery();
+    TEST_ASSERT_EQUAL_UINT32(before_bat, nk_events_push_count(NK_EVENT_BATTERY_STATE));
+
+    nk_ui_set_text_input_handler(NULL, NULL);
+}
+
 int main(void) {
     lv_init();
     s_display = lv_display_create(W, H);
@@ -249,6 +299,7 @@ int main(void) {
     RUN_TEST(test_store_loads_latest_from_sqlite_and_deletes);
     RUN_TEST(test_font_scale_settings_work);
     RUN_TEST(test_automode_screens_all_states_draw);
+    RUN_TEST(test_high_dpi_safe_area_and_ime_hooks);
     int failures = UNITY_END();
 
     nk_ui_deinit();

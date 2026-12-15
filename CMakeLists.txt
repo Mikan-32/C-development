@@ -89,9 +89,22 @@ if(NOT CURL_FOUND AND EXISTS "${PROJECT_SOURCE_DIR}/third_party/curl/CMakeLists.
     add_subdirectory(third_party/curl EXCLUDE_FROM_ALL SYSTEM)
 endif()
 
-# 画面（SDL3＋LVGL）は、まず PC 版で動かす。
-# Android 版への組み込みは、android/ の Gradle プロジェクトを作るときに行う（SDL3 は共有ライブラリにする）
-if(NOT ANDROID AND NK_BUILD_PC_UI)
+# 画面（SDL3＋LVGL）：PC 版は SDL3 を静的リンク、Android 版は SDL3 を共有ライブラリにする
+if(ANDROID)
+    set(SDL_SHARED ON CACHE BOOL "" FORCE)
+    set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+    set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+    set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
+
+    add_subdirectory(third_party/SDL EXCLUDE_FROM_ALL SYSTEM)
+
+    # Android Studioの同期時に、生成前のPCHを参照しないようにする
+    set_property(TARGET SDL3-shared PROPERTY
+        DISABLE_PRECOMPILE_HEADERS ON
+    )
+elseif(NK_BUILD_PC_UI)
     # SDL3：静的ライブラリにしてアプリに入れる（PC 版で DLL を置かずに起動できるように）
     set(SDL_SHARED OFF CACHE BOOL "" FORCE)
     set(SDL_STATIC ON CACHE BOOL "" FORCE)
@@ -113,7 +126,9 @@ if(NOT ANDROID AND NK_BUILD_PC_UI)
         endif()
     endif()
     add_subdirectory(third_party/SDL EXCLUDE_FROM_ALL SYSTEM)
+endif()
 
+if(ANDROID OR NK_BUILD_PC_UI)
     # LVGL：third_party/lvgl/src の C ファイルを直接ビルドする。
     # 同梱の CMake は C++・アセンブラ・ThorVG も有効にするため使わない。設定は src/ui/lv_conf.h
     file(GLOB_RECURSE NK_LVGL_SOURCES CONFIGURE_DEPENDS
@@ -125,7 +140,7 @@ if(NOT ANDROID AND NK_BUILD_PC_UI)
                                            LV_KCONFIG_IGNORE)
     # LVGL は C11 にない関数（strnlen など）を使う。-std=c11 のままだと Linux（glibc）で
     # 宣言されず、clang 16 以降はエラーになるため、LVGL だけ GNU 拡張つき（gnu11）でビルドする
-    set_target_properties(lvgl PROPERTIES C_EXTENSIONS ON)
+    set_target_properties(lvgl PROPERTIES C_EXTENSIONS ON POSITION_INDEPENDENT_CODE ON)
     if(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
         target_compile_options(lvgl PRIVATE /W0 /utf-8)
     else()
@@ -155,10 +170,11 @@ add_subdirectory(src/app/analysis)
 add_subdirectory(src/feedback)
 add_subdirectory(src/sensing)
 add_subdirectory(src/session)
-if(NOT ANDROID AND NK_BUILD_PC_UI)
+if(ANDROID OR NK_BUILD_PC_UI)
     add_subdirectory(src/ui)
+endif()
+if(NOT ANDROID AND NK_BUILD_PC_UI)
     add_subdirectory(src/app)
-    # 初回起動の同意と権限の画面（UX-1・Issue #28）を、単独で動かして確かめる PC 版
 endif()
 if(NOT ANDROID)
     add_subdirectory(platform/pc)
@@ -166,18 +182,6 @@ endif()
 
 # Androidアプリの起動用ライブラリ
 if(ANDROID)
-    set(SDL_SHARED ON CACHE BOOL "" FORCE)
-    set(SDL_STATIC OFF CACHE BOOL "" FORCE)
-    set(SDL_TESTS OFF CACHE BOOL "" FORCE)
-    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
-
-    add_subdirectory(third_party/SDL EXCLUDE_FROM_ALL)
-
-    # Android Studioの同期時に、生成前のPCHを参照しないようにする
-    set_property(TARGET SDL3-shared PROPERTY
-        DISABLE_PRECOMPILE_HEADERS ON
-    )
-
     add_library(main SHARED
         platform/android/c/android_main.c
         platform/android/c/android_bridge.c
@@ -192,6 +196,9 @@ if(ANDROID)
 
     target_link_libraries(main PRIVATE
         SDL3::SDL3
+        nk_ui
+        lvgl
+        nk_events
         nk_data
         nk_curtain
         nk_curtain_api

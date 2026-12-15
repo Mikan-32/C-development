@@ -33,6 +33,9 @@ nk_ui_screen nk_ui_current(void);
 /* 現在の画面を再描画する（イベント受信時など） */
 void nk_ui_refresh(void);
 
+/* 睡眠記録ストアを DB から再読み込みする */
+void nk_ui_reload_store(void);
+
 /* SDL イベントループから呼ぶ。コンポーネントからの状態通知を受け取り画面を更新する */
 bool nk_ui_handle_sdl_event(const void *sdl_event);
 
@@ -42,5 +45,15 @@ bool nk_ui_back(void);
 
 /* 画面を上下にずらす（マウスのホイール用） */
 void nk_ui_scroll_by(int32_t dy);
+
+/* ノッチ・ステータスバー・ナビゲーションバーを避けるための安全領域（実 px）を設定・取得する */
+void nk_ui_set_safe_insets(int32_t top_px, int32_t bottom_px, int32_t left_px, int32_t right_px);
+void nk_ui_get_safe_insets(int32_t *top_px, int32_t *bottom_px, int32_t *left_px,
+                           int32_t *right_px);
+
+/* テキスト入力欄のフォーカス状態に応じてプラットフォーム側 IME を開閉するためのハンドラ */
+typedef void (*nk_ui_text_input_cb)(bool active, void *userdata);
+void nk_ui_set_text_input_handler(nk_ui_text_input_cb cb, void *userdata);
+void nk_ui_notify_text_input(bool active);
 
 #endif /* NK_UI_H */

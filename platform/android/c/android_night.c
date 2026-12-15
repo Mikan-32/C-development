@@ -643,6 +643,34 @@ nk_result nk_android_night_ui_draw(SDL_Renderer *renderer) {
     return NK_OK;
 }
 
+nk_result nk_android_night_ui_start_recording(nk_data *data) {
+    return request_start(data);
+}
+
+nk_result nk_android_night_ui_retry_analysis(void) {
+    if (analysis_flow == NULL) {
+        return NK_ERROR_IO;
+    }
+    int64_t now_ms = 0;
+    int tz_min = 0;
+    nk_result result = analysis_time(&now_ms, &tz_min);
+    if (result != NK_OK) {
+        return result;
+    }
+    return nk_android_analysis_flow_retry(analysis_flow, now_ms, tz_min);
+}
+
+nk_result nk_android_night_ui_analysis_status(nk_app_job_status *out_status) {
+    if (out_status == NULL) {
+        return NK_ERROR_ARGUMENT;
+    }
+    if (analysis_flow == NULL) {
+        *out_status = (nk_app_job_status){0};
+        return NK_ERROR_IO;
+    }
+    return nk_android_analysis_flow_status(analysis_flow, out_status);
+}
+
 bool nk_android_night_ui_take_records_deleted(void) {
     bool deleted = records_deleted;
     records_deleted = false;

@@ -2,7 +2,6 @@
 
 #include "android_accel.h"
 #include "android_bridge.h"
-#include "android_consent.h"
 #include "android_night.h"
 #include "android_saved_report.h"
 #include "automode.h"
@@ -10,21 +9,92 @@
 #include "data.h"
 #include "data_consent.h"
 #include "data_recovery.h"
+#include "lvgl.h"
+#include "nk_app_state.h"
 #include "nk_db.h"
+#include "nk_events.h"
+#include "nk_theme.h"
+#include "ui.h"
+#include "ui_agreement.h"
+#include "ui_font.h"
+#include "ui_permissions.h"
+#include "ui_privacy_settings.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <SDL3/SDL_system.h>
 #include <android/log.h>
 #include <jni.h>
 #include <sqlcipher/sqlite3.h>
+#include <stdatomic.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
-#define NK_LOG_TAG "NkAndroid"
+#define NK_LOG_TAG           "NkAndroid"
+#define NK_LOGICAL_BASE_W    390.0f
+#define NK_DEFAULT_FB_W      1080
+#define NK_DEFAULT_FB_H      2400
+#define NK_PARTIAL_BUF_LINES 120
+#define NK_PTR_QUEUE_SIZE    64
+#define NK_KBD_QUEUE_SIZE    256
 
-static nk_data_recovery_report startup_recovery;
+typedef struct {
+    int32_t x;
+    int32_t y;
+    bool pressed;
+    bool is_motion;
+} nk_ptr_event;
+
+static nk_data_recovery_report s_startup_recovery;
+
+static SDL_Window *s_window = NULL;
+static SDL_Renderer *s_renderer = NULL;
+static SDL_Texture *s_texture = NULL;
+static lv_display_t *s_disp = NULL;
+static lv_indev_t *s_pointer_indev = NULL;
+static lv_indev_t *s_kbd_indev = NULL;
+static lv_group_t *s_default_group = NULL;
+static uint32_t *s_draw_buf = NULL;
+static int s_fb_w = 0;
+static int s_fb_h = 0;
+static void *s_font_data = NULL;
+static size_t s_font_size = 0;
+static nk_data *s_database = NULL;
+
+static bool s_dirty = true;
+static bool s_main_ui_ready = false;
+static bool s_in_permissions = false;
+static bool s_text_input_active = false;
+
+static nk_ptr_event s_ptr_queue[NK_PTR_QUEUE_SIZE];
+static size_t s_ptr_head = 0;
+static size_t s_ptr_tail = 0;
+static int32_t s_ptr_x = 0;
+static int32_t s_ptr_y = 0;
+static bool s_ptr_pressed = false;
+static bool s_touch_active = false;
+static SDL_FingerID s_active_finger = 0;
+
+static uint32_t s_kbd_queue[NK_KBD_QUEUE_SIZE];
+static size_t s_kbd_head = 0;
+static size_t s_kbd_tail = 0;
+static uint32_t s_kbd_last_key = 0;
+static bool s_kbd_pressed = false;
+
+/* パーミッション結果はコールバック（別スレッド可）から atomic 経由で UI スレッドへ渡す */
+static atomic_int s_mic_perm_state = -1;   /* -1: 未確認, 0: 拒否, 1: 許可 */
+static atomic_int s_notif_perm_state = -1; /* -1: 未確認, 0: 拒否, 1: 許可 */
+static atomic_bool s_perm_update_pending = false;
+
+static nk_app_job_state s_last_synced_job_state = NK_APP_JOB_IDLE;
+
+static void goto_permissions(void);
+static void goto_main_ui(void);
+
+/* ---------------------------------------------------------------- 診断起動（TM-02） */
 
 /* Diagnostic launch bypasses schema creation, recovery, consent writes, and measurement. */
 static int show_saved_report(void) {
@@ -96,7 +166,7 @@ static nk_result open_application_database(nk_data **out_data, int *out_has_cons
     }
     *out_data = NULL;
     *out_has_consent = 0;
-    startup_recovery = (nk_data_recovery_report){0};
+    s_startup_recovery = (nk_data_recovery_report){0};
 
     directory = SDL_GetPrefPath("Mikan-32", "Nemunoki");
     if (directory == NULL) {
@@ -128,28 +198,21 @@ static nk_result open_application_database(nk_data **out_data, int *out_has_cons
             result = NK_ERROR_IO;
             goto cleanup;
         }
-        result = nk_data_recover_unfinished(*out_data, (int64_t)(now / 1000000), &startup_recovery);
+        result =
+            nk_data_recover_unfinished(*out_data, (int64_t)(now / 1000000), &s_startup_recovery);
         if (result != NK_OK) {
             goto cleanup;
         }
         (void)__android_log_print(
             ANDROID_LOG_INFO, NK_LOG_TAG,
             "Recovery check: recovered=%d interrupted=%d user_stops=%d epochs_added=%d q04=%d",
-            startup_recovery.recovered_sessions, startup_recovery.interrupted_sessions,
-            startup_recovery.completed_user_stops, startup_recovery.added_epochs,
-            startup_recovery.q04_sessions);
-        if (startup_recovery.has_interruption) {
-            (void)__android_log_print(
-                ANDROID_LOG_INFO, NK_LOG_TAG,
-                "Q04 stored: session=%lld end_reason=SERVICE_KILLED gap_start_ms=%lld "
-                "gap_end_ms=%lld duration_ms=%lld",
-                (long long)startup_recovery.interrupted_session_id,
-                (long long)startup_recovery.gap_start_ms, (long long)startup_recovery.gap_end_ms,
-                (long long)(startup_recovery.gap_end_ms - startup_recovery.gap_start_ms));
-        }
+            s_startup_recovery.recovered_sessions, s_startup_recovery.interrupted_sessions,
+            s_startup_recovery.completed_user_stops, s_startup_recovery.added_epochs,
+            s_startup_recovery.q04_sessions);
     }
     result = nk_db_bind(*out_data);
     if (result == NK_OK) {
+        nk_data_consent_init();
         result = nk_data_has_versioned_consent(*out_data, NK_DATA_CONSENT_CURRENT_VERSION_TEXT,
                                                out_has_consent);
     }
@@ -164,51 +227,513 @@ cleanup:
     return result;
 }
 
-static void recovery_time_text(char *buffer, size_t size, const char *label, int64_t utc_ms) {
-    time_t instant = (time_t)(utc_ms / 1000);
-    struct tm local;
-    char time_text[32];
-    if ((int64_t)instant == utc_ms / 1000 && localtime_r(&instant, &local) != NULL &&
-        strftime(time_text, sizeof(time_text), "%m-%d %H:%M:%S", &local) != 0) {
-        (void)snprintf(buffer, size, "%s%s", label, time_text);
+/* ---------------------------------------------------------------- 入力・IME 制御 */
+
+static void kbd_push(uint32_t key) {
+    size_t next = (s_kbd_head + 1) % NK_KBD_QUEUE_SIZE;
+    if (next == s_kbd_tail) {
+        return;
+    }
+    s_kbd_queue[s_kbd_head] = key;
+    s_kbd_head = next;
+}
+
+static void kbd_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
+    (void)indev;
+    if (s_kbd_pressed) {
+        data->key = s_kbd_last_key;
+        data->state = LV_INDEV_STATE_RELEASED;
+        s_kbd_pressed = false;
+        if (s_kbd_head != s_kbd_tail) {
+            data->continue_reading = true;
+        }
+        return;
+    }
+
+    if (s_kbd_head != s_kbd_tail) {
+        uint32_t key = s_kbd_queue[s_kbd_tail];
+        s_kbd_tail = (s_kbd_tail + 1) % NK_KBD_QUEUE_SIZE;
+        s_kbd_last_key = key;
+        s_kbd_pressed = true;
+        data->key = key;
+        data->state = LV_INDEV_STATE_PRESSED;
+        data->continue_reading = true;
+        return;
+    }
+
+    data->key = s_kbd_last_key;
+    data->state = LV_INDEV_STATE_RELEASED;
+}
+
+static void ptr_push(int32_t x, int32_t y, bool pressed, bool is_motion) {
+    if (s_fb_w > 0) {
+        if (x < 0) {
+            x = 0;
+        } else if (x >= s_fb_w) {
+            x = s_fb_w - 1;
+        }
+    }
+    if (s_fb_h > 0) {
+        if (y < 0) {
+            y = 0;
+        } else if (y >= s_fb_h) {
+            y = s_fb_h - 1;
+        }
+    }
+
+    if (is_motion && s_ptr_head != s_ptr_tail) {
+        size_t prev = (s_ptr_head + NK_PTR_QUEUE_SIZE - 1) % NK_PTR_QUEUE_SIZE;
+        if (s_ptr_queue[prev].is_motion && s_ptr_queue[prev].pressed == pressed) {
+            s_ptr_queue[prev].x = x;
+            s_ptr_queue[prev].y = y;
+            return;
+        }
+    }
+
+    size_t next = (s_ptr_head + 1) % NK_PTR_QUEUE_SIZE;
+    if (next == s_ptr_tail) {
+        s_ptr_tail = (s_ptr_tail + 1) % NK_PTR_QUEUE_SIZE;
+    }
+    s_ptr_queue[s_ptr_head].x = x;
+    s_ptr_queue[s_ptr_head].y = y;
+    s_ptr_queue[s_ptr_head].pressed = pressed;
+    s_ptr_queue[s_ptr_head].is_motion = is_motion;
+    s_ptr_head = next;
+}
+
+static void pointer_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
+    (void)indev;
+    if (s_ptr_head != s_ptr_tail) {
+        nk_ptr_event ev = s_ptr_queue[s_ptr_tail];
+        s_ptr_tail = (s_ptr_tail + 1) % NK_PTR_QUEUE_SIZE;
+        s_ptr_x = ev.x;
+        s_ptr_y = ev.y;
+        s_ptr_pressed = ev.pressed;
+        data->point.x = s_ptr_x;
+        data->point.y = s_ptr_y;
+        data->state = s_ptr_pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+        data->continue_reading = (s_ptr_head != s_ptr_tail);
+        return;
+    }
+    data->point.x = s_ptr_x;
+    data->point.y = s_ptr_y;
+    data->state = s_ptr_pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    data->continue_reading = false;
+}
+
+static void on_text_input_toggle(bool active, void *userdata) {
+    (void)userdata;
+    if (s_window == NULL) {
+        return;
+    }
+    if (active) {
+        /* ユーザーが手動でキーボードを閉じた直後の再タップでも確実に再表示する */
+        (void)SDL_StartTextInput(s_window);
+        s_text_input_active = true;
     } else {
-        (void)snprintf(buffer, size, "%sUTC ms %lld", label, (long long)utc_ms);
+        if (s_text_input_active || SDL_TextInputActive(s_window)) {
+            (void)SDL_StopTextInput(s_window);
+        }
+        s_text_input_active = false;
     }
 }
 
-static bool draw_recovery_status(SDL_Renderer *renderer) {
-    char id[64];
-    char from[64];
-    char to[64];
-    if (!startup_recovery.has_interruption) {
-        return startup_recovery.recovered_sessions == 0 ||
-               SDL_RenderDebugText(renderer, 20.0f, 470.0f, "Previous recording finalized");
+/* ---------------------------------------------------------------- Android プラットフォーム連携 */
+
+static void sync_android_permissions(void) {
+    int exact_alarm = 1;
+    int fsi = 1;
+    int notif = 1;
+    (void)nk_android_bridge_capability(0, &exact_alarm);
+    (void)nk_android_bridge_capability(1, &fsi);
+    (void)nk_android_bridge_capability(2, &notif);
+
+    int mic_atomic = atomic_load(&s_mic_perm_state);
+    bool mic_ok = (mic_atomic != 0);
+    int notif_atomic = atomic_load(&s_notif_perm_state);
+    bool notif_ok = (notif != 0) || (notif_atomic == 1);
+
+    if (s_main_ui_ready) {
+        nk_app_state_set_permissions(mic_ok, notif_ok, exact_alarm != 0, fsi != 0);
     }
-    (void)snprintf(id, sizeof(id), "Previous Q04 session: %lld",
-                   (long long)startup_recovery.interrupted_session_id);
-    recovery_time_text(from, sizeof(from), "From: ", startup_recovery.gap_start_ms);
-    recovery_time_text(to, sizeof(to), "To:   ", startup_recovery.gap_end_ms);
-    return SDL_RenderDebugText(renderer, 20.0f, 470.0f, id) &&
-           SDL_RenderDebugText(renderer, 20.0f, 495.0f, "Recording was interrupted") &&
-           SDL_RenderDebugText(renderer, 20.0f, 520.0f, from) &&
-           SDL_RenderDebugText(renderer, 20.0f, 545.0f, to) &&
-           SDL_RenderDebugText(renderer, 20.0f, 575.0f, "Start: last valid saved epoch");
+    if (s_in_permissions) {
+        if (mic_atomic == 1) {
+            nk_ui_permissions_set_mic_status(NK_PERM_STATUS_GRANTED);
+        } else if (mic_atomic == 0) {
+            nk_ui_permissions_set_mic_status(NK_PERM_STATUS_DENIED);
+        }
+        if (notif_ok) {
+            nk_ui_permissions_set_notification_status(NK_PERM_STATUS_GRANTED);
+        } else if (notif_atomic == 0) {
+            nk_ui_permissions_set_notification_status(NK_PERM_STATUS_DENIED);
+        }
+    }
 }
+
+static void SDLCALL on_notif_permission_cb(void *userdata, const char *permission, bool granted) {
+    (void)userdata;
+    (void)permission;
+    atomic_store(&s_notif_perm_state, granted ? 1 : 0);
+    atomic_store(&s_perm_update_pending, true);
+    (void)nk_events_push(NK_EVENT_PERMISSION_STATE, 2, granted ? 1 : 0);
+}
+
+static void SDLCALL on_mic_permission_cb(void *userdata, const char *permission, bool granted) {
+    (void)userdata;
+    (void)permission;
+    atomic_store(&s_mic_perm_state, granted ? 1 : 0);
+    atomic_store(&s_perm_update_pending, true);
+    (void)nk_events_push(NK_EVENT_PERMISSION_STATE, 1, granted ? 1 : 0);
+    if (SDL_GetAndroidSDKVersion() >= 33) {
+        int notif_allowed = 0;
+        if (nk_android_bridge_notifications_allowed(&notif_allowed) != NK_OK || !notif_allowed) {
+            (void)SDL_RequestAndroidPermission("android.permission.POST_NOTIFICATIONS",
+                                               on_notif_permission_cb, NULL);
+        }
+    }
+}
+
+static void android_request_mic_permission(void *userdata) {
+    (void)userdata;
+    (void)SDL_RequestAndroidPermission("android.permission.RECORD_AUDIO", on_mic_permission_cb,
+                                       NULL);
+}
+
+static void android_request_notif_permission(void *userdata) {
+    (void)userdata;
+    if (SDL_GetAndroidSDKVersion() >= 33) {
+        (void)SDL_RequestAndroidPermission("android.permission.POST_NOTIFICATIONS",
+                                           on_notif_permission_cb, NULL);
+    } else {
+        (void)nk_android_bridge_open_settings(3);
+    }
+}
+
+static void android_open_system_settings(const char *page_name, void *userdata) {
+    (void)userdata;
+    int page = 0; /* PAGE_APP_DETAILS */
+    if (page_name != NULL) {
+        if (strcmp(page_name, "exact_alarm") == 0) {
+            page = 1;
+        } else if (strcmp(page_name, "fsi") == 0) {
+            page = 2;
+        } else if (strcmp(page_name, "notifications") == 0) {
+            page = 3;
+        } else if (strcmp(page_name, "battery_optimization") == 0) {
+            page = 4;
+        }
+    }
+    (void)nk_android_bridge_open_settings(page);
+}
+
+static bool android_start_tracking(void *userdata) {
+    (void)userdata;
+    if (s_database == NULL) {
+        return false;
+    }
+    nk_result rc = nk_android_night_ui_start_recording(s_database);
+    (void)__android_log_print(rc == NK_OK ? ANDROID_LOG_INFO : ANDROID_LOG_WARN, NK_LOG_TAG,
+                              "UI requested recording start: result=%d", (int)rc);
+    return rc == NK_OK;
+}
+
+static void android_stop_tracking(void *userdata) {
+    (void)userdata;
+    nk_result rc = nk_android_bridge_night_stop();
+    (void)__android_log_print(rc == NK_OK ? ANDROID_LOG_INFO : ANDROID_LOG_WARN, NK_LOG_TAG,
+                              "UI requested recording stop: result=%d", (int)rc);
+}
+
+static void android_retry_analysis(void *userdata) {
+    (void)userdata;
+    nk_result rc = nk_android_night_ui_retry_analysis();
+    if (rc == NK_OK) {
+        nk_app_state_set_analysis_state(NK_ANALYSIS_RUN_ANALYZING);
+    } else {
+        nk_app_state_set_analysis_state(NK_ANALYSIS_RUN_FAILED);
+    }
+}
+
+static void request_onboarding_permissions(void) {
+    android_request_mic_permission(NULL);
+}
+
+/* ---------------------------------------------------------------- オンボーディング遷移 */
+
+static void enter_main_ui_now(void) {
+    s_in_permissions = false;
+    lv_obj_t *main_scr = lv_obj_create(NULL);
+    lv_screen_load(main_scr);
+    nk_ui_permissions_destroy();
+    nk_ui_agreement_destroy();
+    nk_ui_init();
+    s_main_ui_ready = true;
+
+    if (s_startup_recovery.has_interruption) {
+        nk_app_state_apply_interruption_times(s_startup_recovery.interrupted_session_id,
+                                              s_startup_recovery.gap_start_ms,
+                                              s_startup_recovery.gap_end_ms);
+    }
+    nk_app_state_refresh_battery();
+    sync_android_permissions();
+    nk_ui_refresh();
+    s_dirty = true;
+}
+
+static void switch_to_main_ui_async(void *unused) {
+    (void)unused;
+    enter_main_ui_now();
+}
+
+static void goto_main_ui(void) {
+    (void)lv_async_call(switch_to_main_ui_async, NULL);
+}
+
+static void switch_to_permissions_async(void *unused) {
+    (void)unused;
+    nk_ui_agreement_destroy();
+    s_in_permissions = true;
+    nk_ui_permissions_create(goto_main_ui, request_onboarding_permissions);
+    sync_android_permissions();
+    s_dirty = true;
+}
+
+static void goto_permissions(void) {
+    (void)lv_async_call(switch_to_permissions_async, NULL);
+}
+
+/* ---------------------------------------------------------------- 描画・高DPI・セーフエリア */
+
+static uint32_t lv_tick_cb(void) {
+    return (uint32_t)SDL_GetTicks();
+}
+
+static void flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
+    if (s_texture != NULL) {
+        int32_t w = lv_area_get_width(area);
+        int32_t h = lv_area_get_height(area);
+        SDL_Rect rect = {area->x1, area->y1, w, h};
+        (void)SDL_UpdateTexture(s_texture, &rect, px_map, w * 4);
+    }
+    if (lv_display_flush_is_last(disp)) {
+        s_dirty = true;
+    }
+    lv_display_flush_ready(disp);
+}
+
+static void apply_window_safe_area(void) {
+    if (s_window == NULL || s_fb_w <= 0 || s_fb_h <= 0) {
+        return;
+    }
+    int win_w = 0;
+    int win_h = 0;
+    if (!SDL_GetWindowSize(s_window, &win_w, &win_h) || win_w <= 0 || win_h <= 0) {
+        return;
+    }
+    SDL_Rect safe = {0, 0, win_w, win_h};
+    if (!SDL_GetWindowSafeArea(s_window, &safe)) {
+        return;
+    }
+
+    float sx = (float)s_fb_w / (float)win_w;
+    float sy = (float)s_fb_h / (float)win_h;
+    int32_t top_px = (int32_t)((float)safe.y * sy + 0.5f);
+    int32_t left_px = (int32_t)((float)safe.x * sx + 0.5f);
+    int32_t right_px = (int32_t)((float)(win_w - (safe.x + safe.w)) * sx + 0.5f);
+    int32_t bottom_px = (int32_t)((float)(win_h - (safe.y + safe.h)) * sy + 0.5f);
+
+    /*
+     * Android の SDL_GetWindowSafeArea() は左右端の戻るジェスチャ領域（systemGestures）も
+     * 差し引く。縦画面では左右ノッチはなく、カード幅圧迫や下部タブ左右の隙間を生むため、
+     * 縦向き時は上下（ステータスバー・カットアウト・ナビゲーションバー）のみ適用する。
+     */
+    int32_t apply_left = (s_fb_h > s_fb_w) ? 0 : left_px;
+    int32_t apply_right = (s_fb_h > s_fb_w) ? 0 : right_px;
+
+    (void)__android_log_print(
+        ANDROID_LOG_INFO, NK_LOG_TAG,
+        "SafeArea px: raw=(t=%d b=%d l=%d r=%d) applied=(t=%d b=%d l=%d r=%d) fb=%dx%d",
+        (int)top_px, (int)bottom_px, (int)left_px, (int)right_px, (int)top_px, (int)bottom_px,
+        (int)apply_left, (int)apply_right, s_fb_w, s_fb_h);
+    nk_ui_set_safe_insets(top_px, bottom_px, apply_left, apply_right);
+}
+
+static bool configure_display_surface(int req_w, int req_h) {
+    if (req_w <= 0 || req_h <= 0) {
+        req_w = NK_DEFAULT_FB_W;
+        req_h = NK_DEFAULT_FB_H;
+    }
+    if (s_disp != NULL && s_texture != NULL && req_w == s_fb_w && req_h == s_fb_h) {
+        return true;
+    }
+
+    size_t buf_pixels = (size_t)req_w * (size_t)NK_PARTIAL_BUF_LINES;
+    size_t buf_bytes = buf_pixels * sizeof(uint32_t);
+    uint32_t *new_buf = (uint32_t *)SDL_malloc(buf_bytes);
+    if (new_buf == NULL) {
+        return false;
+    }
+
+    SDL_Texture *new_tex = SDL_CreateTexture(s_renderer, SDL_PIXELFORMAT_XRGB8888,
+                                             SDL_TEXTUREACCESS_STREAMING, req_w, req_h);
+    if (new_tex == NULL) {
+        SDL_free(new_buf);
+        return false;
+    }
+    (void)SDL_SetTextureScaleMode(new_tex, SDL_SCALEMODE_NEAREST);
+
+    if (s_texture != NULL) {
+        SDL_DestroyTexture(s_texture);
+    }
+    s_texture = new_tex;
+
+    s_fb_w = req_w;
+    s_fb_h = req_h;
+
+    float ui_scale = (float)req_w / NK_LOGICAL_BASE_W;
+    if (ui_scale < 1.0f) {
+        ui_scale = 1.0f;
+    }
+    nk_theme_set_ui_scale(ui_scale);
+
+    if (s_disp == NULL) {
+        s_disp = lv_display_create(req_w, req_h);
+        lv_display_set_color_format(s_disp, LV_COLOR_FORMAT_XRGB8888);
+        lv_display_set_flush_cb(s_disp, flush_cb);
+    } else {
+        lv_display_set_resolution(s_disp, req_w, req_h);
+    }
+    lv_display_set_dpi(s_disp, (int32_t)(160.0f * ui_scale + 0.5f));
+    lv_display_set_buffers(s_disp, new_buf, NULL, (uint32_t)buf_bytes,
+                           LV_DISPLAY_RENDER_MODE_PARTIAL);
+
+    if (s_draw_buf != NULL) {
+        SDL_free(s_draw_buf);
+    }
+    s_draw_buf = new_buf;
+
+    if (s_pointer_indev != NULL) {
+        int32_t lim = nk_px(10);
+        if (lim > 64) {
+            lim = 64;
+        }
+        lv_indev_set_scroll_limit(s_pointer_indev, (uint8_t)lim);
+        lv_indev_set_scroll_throw(s_pointer_indev, 10);
+    }
+
+    (void)__android_log_print(ANDROID_LOG_INFO, NK_LOG_TAG,
+                              "Display configured: %dx%d (ui_scale=%.2f)", s_fb_w, s_fb_h,
+                              (double)ui_scale);
+    apply_window_safe_area();
+    s_dirty = true;
+    return true;
+}
+
+static void present_frame(void) {
+    if (s_renderer == NULL || s_texture == NULL) {
+        return;
+    }
+    (void)SDL_SetRenderDrawColor(s_renderer, 14, 19, 48, 255);
+    (void)SDL_RenderClear(s_renderer);
+    (void)SDL_RenderTexture(s_renderer, s_texture, NULL, NULL);
+    (void)SDL_RenderPresent(s_renderer);
+}
+
+static void sync_analysis_flow_to_ui(void) {
+    nk_app_job_status st;
+    if (nk_android_night_ui_analysis_status(&st) != NK_OK) {
+        return;
+    }
+    if (st.state == s_last_synced_job_state) {
+        return;
+    }
+    s_last_synced_job_state = st.state;
+    if (!s_main_ui_ready) {
+        return;
+    }
+    if (st.state == NK_APP_JOB_RUNNING) {
+        nk_app_state_set_analysis_state(NK_ANALYSIS_RUN_ANALYZING);
+    } else if (st.state == NK_APP_JOB_FAILED) {
+        nk_app_state_set_analysis_state(NK_ANALYSIS_RUN_FAILED);
+    } else if (st.state == NK_APP_JOB_SUCCEEDED) {
+        nk_ui_reload_store();
+        nk_app_state_set_analysis_state(NK_ANALYSIS_RUN_OK);
+        nk_ui_refresh();
+    }
+}
+
+/* ---------------------------------------------------------------- SDL イベント処理 */
+
+static void handle_text_input_event(const char *text) {
+    if (text == NULL || text[0] == '\0') {
+        return;
+    }
+    lv_obj_t *focused = s_default_group != NULL ? lv_group_get_focused(s_default_group) : NULL;
+    if (focused != NULL && lv_obj_check_type(focused, &lv_textarea_class)) {
+        lv_textarea_add_text(focused, text);
+        return;
+    }
+    const unsigned char *p = (const unsigned char *)text;
+    while (*p != '\0') {
+        if (*p >= 0x20U && *p <= 0x7EU) {
+            kbd_push((uint32_t)(*p));
+        }
+        p++;
+    }
+}
+
+static void handle_key_down(const SDL_KeyboardEvent *kev, bool *running) {
+    if (kev->scancode == SDL_SCANCODE_AC_BACK || kev->key == SDLK_ESCAPE) {
+        if (s_text_input_active && s_window != NULL && SDL_TextInputActive(s_window)) {
+            nk_ui_notify_text_input(false);
+            return;
+        }
+        s_text_input_active = false;
+        if (s_main_ui_ready) {
+            if (nk_ui_back()) {
+                return;
+            }
+            if (nk_ui_current() == NK_UI_TRACKING) {
+                /* UX-2 4章：計測中は戻るボタンでアプリを終了しない */
+                return;
+            }
+        }
+        *running = false;
+        return;
+    }
+
+    switch (kev->key) {
+    case SDLK_BACKSPACE:
+        kbd_push(LV_KEY_BACKSPACE);
+        break;
+    case SDLK_DELETE:
+        kbd_push(LV_KEY_DEL);
+        break;
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER:
+        nk_ui_notify_text_input(false);
+        kbd_push(LV_KEY_ENTER);
+        break;
+    case SDLK_LEFT:
+        kbd_push(LV_KEY_LEFT);
+        break;
+    case SDLK_RIGHT:
+        kbd_push(LV_KEY_RIGHT);
+        break;
+    default:
+        break;
+    }
+}
+
+/* ---------------------------------------------------------------- エントリポイント */
 
 int main(int argc, char *argv[]) {
-    SDL_Window *window = NULL;
-    SDL_Renderer *renderer = NULL;
-    nk_data *database = NULL;
     char cipher_version[96];
-    const char *database_status;
-    const char *consent_status;
-    nk_result database_result;
-    bool running = true;
+    nk_result database_result = NK_ERROR_IO;
     int has_consent = 0;
     int exit_code = 0;
-
-    (void)argc;
-    (void)argv;
+    bool running = true;
+    bool drawing_enabled = true;
 
     if (!read_cipher_version(cipher_version, sizeof(cipher_version))) {
         (void)__android_log_print(ANDROID_LOG_ERROR, NK_LOG_TAG, "SQLCipher version check failed");
@@ -216,8 +741,14 @@ int main(int argc, char *argv[]) {
     }
     (void)__android_log_print(ANDROID_LOG_INFO, NK_LOG_TAG, "%s", cipher_version);
 
+    (void)SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait");
+    (void)SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+    /* Android ではタッチを FINGER イベントで直接扱うため、補助ヒントを明示的に無効化する */
+    (void)SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+
     nk_android_night_ui_init();
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
+
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
         SDL_Quit();
         return 1;
@@ -229,100 +760,252 @@ int main(int argc, char *argv[]) {
         return report_result;
     }
 
-    database_result = open_application_database(&database, &has_consent);
+    (void)nk_events_init();
+
+    database_result = open_application_database(&s_database, &has_consent);
     if (database_result == NK_OK) {
-        database_status = "Encrypted DB: ready";
-        consent_status =
-            has_consent ? "Measurement consent: granted" : "Measurement consent: not granted";
         (void)__android_log_print(ANDROID_LOG_INFO, NK_LOG_TAG,
                                   "Encrypted DB ready; measurement consent=%d", has_consent);
     } else {
-        database_status = "Encrypted DB: error";
-        consent_status = "Measurement consent: unavailable";
-        exit_code = 1;
         (void)__android_log_print(ANDROID_LOG_ERROR, NK_LOG_TAG,
                                   "Database initialization failed: %d", (int)database_result);
-        if (database != NULL) {
+        if (s_database != NULL) {
             (void)__android_log_print(ANDROID_LOG_ERROR, NK_LOG_TAG, "Database detail: %s",
-                                      nk_data_last_error(database));
+                                      nk_data_last_error(s_database));
         }
     }
 
-    if (!SDL_CreateWindowAndRenderer("Nemunoki", 720, 1280, SDL_WINDOW_RESIZABLE, &window,
-                                     &renderer)) {
+    if (!SDL_CreateWindowAndRenderer("ねむのき", 0, 0, SDL_WINDOW_RESIZABLE, &s_window,
+                                     &s_renderer)) {
         SDL_Log("Window creation failed: %s", SDL_GetError());
         exit_code = 1;
         goto cleanup;
     }
-    if (!SDL_SetRenderLogicalPresentation(renderer, 360, 640, SDL_LOGICAL_PRESENTATION_LETTERBOX)) {
-        SDL_Log("Display setup failed: %s", SDL_GetError());
+    (void)SDL_SetRenderVSync(s_renderer, 1);
+
+    /* 起動直後にソフトウェアキーボードが開かないよう明示的に停止しておく */
+    (void)SDL_StopTextInput(s_window);
+
+    int init_w = 0;
+    int init_h = 0;
+    (void)SDL_GetWindowSizeInPixels(s_window, &init_w, &init_h);
+
+    lv_init();
+    lv_tick_set_cb(lv_tick_cb);
+
+    if (!configure_display_surface(init_w, init_h)) {
+        SDL_Log("LVGL display setup failed");
         exit_code = 1;
         goto cleanup;
     }
+
+    s_font_data = SDL_LoadFile("fonts/NotoSansJP-Regular.ttf", &s_font_size);
+    if (s_font_data == NULL || s_font_size == 0) {
+        (void)__android_log_print(ANDROID_LOG_WARN, NK_LOG_TAG,
+                                  "Failed to load NotoSansJP-Regular.ttf from assets: %s",
+                                  SDL_GetError());
+    } else {
+        (void)__android_log_print(ANDROID_LOG_INFO, NK_LOG_TAG,
+                                  "Loaded NotoSansJP-Regular.ttf (%zu bytes)", s_font_size);
+        (void)nk_ui_font_init_memory(s_disp, s_font_data, s_font_size, 16);
+    }
+    nk_theme_init(s_font_data, s_font_size, NULL, 0);
+
+    s_default_group = lv_group_create();
+    lv_group_set_default(s_default_group);
+
+    s_pointer_indev = lv_indev_create();
+    lv_indev_set_type(s_pointer_indev, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(s_pointer_indev, pointer_read_cb);
+    lv_indev_set_display(s_pointer_indev, s_disp);
+    {
+        int32_t lim = nk_px(10);
+        if (lim > 64) {
+            lim = 64;
+        }
+        lv_indev_set_scroll_limit(s_pointer_indev, (uint8_t)lim);
+        lv_indev_set_scroll_throw(s_pointer_indev, 10);
+    }
+
+    s_kbd_indev = lv_indev_create();
+    lv_indev_set_type(s_kbd_indev, LV_INDEV_TYPE_KEYPAD);
+    lv_indev_set_read_cb(s_kbd_indev, kbd_read_cb);
+    lv_indev_set_display(s_kbd_indev, s_disp);
+    lv_indev_set_group(s_kbd_indev, s_default_group);
+
+    nk_ui_set_text_input_handler(on_text_input_toggle, NULL);
 
     if (database_result == NK_OK) {
         nk_android_bridge_init_automode();
         nk_result analysis_init = nk_android_night_ui_analysis_init();
         if (analysis_init != NK_OK) {
-            (void)__android_log_print(ANDROID_LOG_ERROR, NK_LOG_TAG,
-                                      "Analysis initialization failed: %d", (int)analysis_init);
-            exit_code = 1;
+            (void)__android_log_print(ANDROID_LOG_WARN, NK_LOG_TAG,
+                                      "Analysis initialization returned: %d", (int)analysis_init);
         }
     }
 
-    if (database_result == NK_OK && !has_consent) {
-        nk_result consent_result = nk_android_consent_request(window, database, &has_consent);
-        if (consent_result == NK_OK) {
-            consent_status =
-                has_consent ? "Measurement consent: granted" : "Measurement consent: not granted";
-        } else {
-            consent_status = "Measurement consent: unavailable";
-            exit_code = 1;
-            (void)__android_log_print(ANDROID_LOG_ERROR, NK_LOG_TAG,
-                                      "Consent confirmation failed: %d", (int)consent_result);
-        }
+    nk_app_platform_ops android_ops = {0};
+    android_ops.request_mic_permission = android_request_mic_permission;
+    android_ops.request_notif_permission = android_request_notif_permission;
+    android_ops.open_system_settings = android_open_system_settings;
+    android_ops.start_tracking = android_start_tracking;
+    android_ops.stop_tracking = android_stop_tracking;
+    android_ops.retry_analysis = android_retry_analysis;
+    nk_app_state_set_platform_ops(&android_ops);
+
+    if (database_result == NK_OK &&
+        nk_data_consent_needs_reagreement(NK_DATA_CONSENT_CURRENT_VERSION)) {
+        bool is_reagree = nk_data_consent_is_agreed();
+        nk_ui_agreement_create(goto_permissions, is_reagree);
+    } else {
+        enter_main_ui_now();
     }
 
-    bool drawing_enabled = true;
     while (running) {
-        nk_result analysis_update = nk_android_night_ui_update();
-        if (analysis_update != NK_OK) {
-            (void)__android_log_print(ANDROID_LOG_ERROR, NK_LOG_TAG, "Analysis update failed: %d",
-                                      (int)analysis_update);
+        if (database_result == NK_OK) {
+            (void)nk_android_night_ui_update();
+            sync_analysis_flow_to_ui();
         }
+
+        if (atomic_exchange(&s_perm_update_pending, false)) {
+            sync_android_permissions();
+            if (s_main_ui_ready) {
+                nk_ui_refresh();
+            }
+            s_dirty = true;
+        }
+
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
-            if (event.type == SDL_EVENT_QUIT) {
-                running = false;
+            if (s_main_ui_ready && nk_ui_handle_sdl_event(&event)) {
+                s_dirty = true;
+                continue;
             }
-            if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_ESCAPE) {
+            switch (event.type) {
+            case SDL_EVENT_QUIT:
                 running = false;
-            }
-            if (!running) {
+                break;
+            case SDL_EVENT_WILL_ENTER_BACKGROUND:
+            case SDL_EVENT_DID_ENTER_BACKGROUND:
+                drawing_enabled = false;
+                if (s_touch_active || s_ptr_pressed) {
+                    s_touch_active = false;
+                    ptr_push(s_ptr_x, s_ptr_y, false, false);
+                }
+                nk_ui_notify_text_input(false);
+                break;
+            case SDL_EVENT_DID_ENTER_FOREGROUND:
+                drawing_enabled = true;
+                apply_window_safe_area();
+                if (s_main_ui_ready) {
+                    nk_app_state_refresh_battery();
+                    sync_android_permissions();
+                    nk_ui_refresh();
+                }
+                if (lv_screen_active() != NULL) {
+                    lv_obj_invalidate(lv_screen_active());
+                }
+                s_dirty = true;
+                break;
+            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+            case SDL_EVENT_WINDOW_RESIZED: {
+                int new_w = 0;
+                int new_h = 0;
+                if (SDL_GetWindowSizeInPixels(s_window, &new_w, &new_h) && new_w > 0 && new_h > 0 &&
+                    (new_w != s_fb_w || new_h != s_fb_h)) {
+                    if (configure_display_surface(new_w, new_h) && s_main_ui_ready) {
+                        nk_ui_refresh();
+                    }
+                } else {
+                    apply_window_safe_area();
+                }
+                if (lv_screen_active() != NULL) {
+                    lv_obj_invalidate(lv_screen_active());
+                }
+                s_dirty = true;
                 break;
             }
-            if (event.type == SDL_EVENT_WILL_ENTER_BACKGROUND) {
-                drawing_enabled = false;
-            } else if (event.type == SDL_EVENT_DID_ENTER_FOREGROUND) {
-                drawing_enabled = true;
-            }
-            if (drawing_enabled) {
-                /* 操作失敗でもアプリ全体を終了せず、再操作できるよう戻り値は使わない。 */
-                (void)nk_android_night_ui_event(database_result == NK_OK ? database : NULL,
-                                                renderer, &event);
-                if (nk_android_night_ui_take_records_deleted()) {
-                    startup_recovery = (nk_data_recovery_report){0};
+            case SDL_EVENT_WINDOW_SAFE_AREA_CHANGED:
+                apply_window_safe_area();
+                if (s_main_ui_ready) {
+                    nk_ui_refresh();
                 }
-                if (database_result == NK_OK) {
-                    int agreed = 0;
-                    nk_result consent_read = nk_data_has_versioned_consent(
-                        database, NK_DATA_CONSENT_CURRENT_VERSION_TEXT, &agreed);
-                    consent_status = consent_read == NK_OK && agreed
-                                         ? "Measurement consent: granted"
-                                         : "Measurement consent: not granted";
+                if (lv_screen_active() != NULL) {
+                    lv_obj_invalidate(lv_screen_active());
                 }
+                s_dirty = true;
+                break;
+            case SDL_EVENT_WINDOW_EXPOSED:
+            case SDL_EVENT_RENDER_TARGETS_RESET:
+            case SDL_EVENT_RENDER_DEVICE_RESET:
+                if (lv_screen_active() != NULL) {
+                    lv_obj_invalidate(lv_screen_active());
+                }
+                s_dirty = true;
+                break;
+            case SDL_EVENT_FINGER_DOWN:
+                if (!s_touch_active) {
+                    s_touch_active = true;
+                    s_active_finger = event.tfinger.fingerID;
+                    int32_t fx = (int32_t)(event.tfinger.x * (float)s_fb_w + 0.5f);
+                    int32_t fy = (int32_t)(event.tfinger.y * (float)s_fb_h + 0.5f);
+                    ptr_push(fx, fy, true, false);
+                }
+                break;
+            case SDL_EVENT_FINGER_MOTION:
+                if (s_touch_active && event.tfinger.fingerID == s_active_finger) {
+                    int32_t fx = (int32_t)(event.tfinger.x * (float)s_fb_w + 0.5f);
+                    int32_t fy = (int32_t)(event.tfinger.y * (float)s_fb_h + 0.5f);
+                    ptr_push(fx, fy, true, true);
+                }
+                break;
+            case SDL_EVENT_FINGER_UP:
+            case SDL_EVENT_FINGER_CANCELED:
+                if (s_touch_active && event.tfinger.fingerID == s_active_finger) {
+                    int32_t fx = (int32_t)(event.tfinger.x * (float)s_fb_w + 0.5f);
+                    int32_t fy = (int32_t)(event.tfinger.y * (float)s_fb_h + 0.5f);
+                    ptr_push(fx, fy, false, false);
+                    s_touch_active = false;
+                }
+                break;
+            case SDL_EVENT_MOUSE_MOTION:
+                if (!s_touch_active) {
+                    int win_w = 0;
+                    int win_h = 0;
+                    if (SDL_GetWindowSize(s_window, &win_w, &win_h) && win_w > 0 && win_h > 0) {
+                        int32_t mx =
+                            (int32_t)(event.motion.x * (float)s_fb_w / (float)win_w + 0.5f);
+                        int32_t my =
+                            (int32_t)(event.motion.y * (float)s_fb_h / (float)win_h + 0.5f);
+                        ptr_push(mx, my, s_ptr_pressed, true);
+                    }
+                }
+                break;
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            case SDL_EVENT_MOUSE_BUTTON_UP:
+                if (!s_touch_active && event.button.button == SDL_BUTTON_LEFT) {
+                    int win_w = 0;
+                    int win_h = 0;
+                    if (SDL_GetWindowSize(s_window, &win_w, &win_h) && win_w > 0 && win_h > 0) {
+                        int32_t mx =
+                            (int32_t)(event.button.x * (float)s_fb_w / (float)win_w + 0.5f);
+                        int32_t my =
+                            (int32_t)(event.button.y * (float)s_fb_h / (float)win_h + 0.5f);
+                        ptr_push(mx, my, event.type == SDL_EVENT_MOUSE_BUTTON_DOWN, false);
+                    }
+                }
+                break;
+            case SDL_EVENT_TEXT_INPUT:
+                handle_text_input_event(event.text.text);
+                break;
+            case SDL_EVENT_KEY_DOWN:
+                handle_key_down(&event.key, &running);
+                break;
+            default:
+                break;
             }
         }
+
         if (!running) {
             break;
         }
@@ -330,38 +1013,81 @@ int main(int argc, char *argv[]) {
             SDL_Delay(100);
             continue;
         }
-        if (!SDL_SetRenderDrawColor(renderer, 20, 25, 35, 255) || !SDL_RenderClear(renderer) ||
-            !SDL_SetRenderDrawColor(renderer, 235, 240, 245, 255) ||
-            !SDL_RenderDebugText(renderer, 20.0f, 40.0f, "Nemunoki - Android startup check") ||
-            !SDL_RenderDebugText(renderer, 20.0f, 80.0f, cipher_version) ||
-            !SDL_RenderDebugText(renderer, 20.0f, 120.0f, database_status) ||
-            !SDL_RenderDebugText(renderer, 20.0f, 160.0f, consent_status) ||
-            !SDL_RenderDebugText(renderer, 20.0f, 200.0f, "Accelerometer mode; encrypted DB") ||
-            nk_android_night_ui_draw(renderer) != NK_OK || !draw_recovery_status(renderer) ||
-            !SDL_RenderPresent(renderer)) {
-            SDL_Log("Rendering failed: %s", SDL_GetError());
-            exit_code = 1;
-            break;
+
+        if (s_pointer_indev != NULL && s_ptr_head != s_ptr_tail) {
+            lv_indev_read(s_pointer_indev);
         }
-        SDL_Delay(100);
+        if (s_kbd_indev != NULL && (s_kbd_head != s_kbd_tail || s_kbd_pressed)) {
+            lv_indev_read(s_kbd_indev);
+        }
+
+        uint32_t wait_ms = lv_timer_handler();
+        if (s_dirty) {
+            s_dirty = false;
+            present_frame();
+        }
+        if (wait_ms > 16U) {
+            wait_ms = 16U;
+        }
+        SDL_Delay(wait_ms > 0U ? wait_ms : 1U);
     }
 
 cleanup:
+    nk_ui_set_text_input_handler(NULL, NULL);
+    nk_app_state_set_platform_ops(NULL);
+    if (s_window != NULL) {
+        (void)SDL_StopTextInput(s_window);
+    }
+    nk_ui_agreement_destroy();
+    nk_ui_permissions_destroy();
+    nk_ui_privacy_destroy();
+    if (s_main_ui_ready) {
+        nk_ui_deinit();
+        s_main_ui_ready = false;
+    }
+    nk_theme_deinit();
+    nk_ui_font_deinit();
+    if (s_disp != NULL) {
+        lv_display_delete(s_disp);
+        s_disp = NULL;
+    }
+    if (s_default_group != NULL) {
+        lv_group_delete(s_default_group);
+        s_default_group = NULL;
+    }
+    lv_deinit();
+
+    if (s_draw_buf != NULL) {
+        SDL_free(s_draw_buf);
+        s_draw_buf = NULL;
+    }
+    if (s_font_data != NULL) {
+        SDL_free(s_font_data);
+        s_font_data = NULL;
+        s_font_size = 0;
+    }
     if (nk_android_night_ui_shutdown() != NK_OK) {
         (void)__android_log_print(ANDROID_LOG_ERROR, NK_LOG_TAG, "Night service shutdown failed");
         exit_code = 1;
     }
-    if (renderer != NULL) {
-        SDL_DestroyRenderer(renderer);
+    if (s_texture != NULL) {
+        SDL_DestroyTexture(s_texture);
+        s_texture = NULL;
     }
-    if (window != NULL) {
-        SDL_DestroyWindow(window);
+    if (s_renderer != NULL) {
+        SDL_DestroyRenderer(s_renderer);
+        s_renderer = NULL;
+    }
+    if (s_window != NULL) {
+        SDL_DestroyWindow(s_window);
+        s_window = NULL;
     }
     nk_automode_deinit();
     nk_curtain_deinit();
     nk_db_close(); /* Unbind the borrowed UI connection before closing it. */
-    if (database != NULL) {
-        nk_result close_result = nk_data_close(database);
+    if (s_database != NULL) {
+        nk_result close_result = nk_data_close(s_database);
+        s_database = NULL;
         if (close_result != NK_OK) {
             (void)__android_log_print(ANDROID_LOG_ERROR, NK_LOG_TAG, "Database close failed: %d",
                                       (int)close_result);
