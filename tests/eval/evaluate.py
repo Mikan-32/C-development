@@ -220,6 +220,14 @@ def eval_quality():
     add("途中 3 時間の欠損", "INSUFFICIENT", "Q05", gap=(200, 360))
     add("机の上に置いた", "INSUFFICIENT", "Q07", offbed=True)
     add("マイクの許可なし", "OK", "Q01", mic_used=False)
+    # 眠った区間がない夜（AI-3 の 2.5、AI-6 の 1.1）：品質は OK でも、睡眠時間 0 でスコアは出さない
+    s, eps, _ = make_night(5, dur_min=240)
+    for e in eps:
+        e["move_n"] = 10
+    r = R.analyze_night(s, eps)
+    cases.append(dict(case="眠った区間がない（4 時間ずっと動いている）", expected="OK 睡眠時間 0",
+                      got=f"{r.quality} 睡眠時間 {r.tst_min:g}", score=r.score,
+                      pass_=r.quality == "OK" and r.tst_min == 0 and r.score is None))
     # 境界値：有効 29.5 分と 30 分、有効率 0.69 と 0.70
     for v_ep, exp in ((59, "FAILED"), (60, "INSUFFICIENT")):
         s, eps, _ = make_night(3, dur_min=v_ep / 2)
