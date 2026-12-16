@@ -84,6 +84,9 @@ bool nk_dispatch_data_action(void);
 /* UX-7で優先度が最も高いバナーを、画面上部に一つだけ描画する。 */
 void nk_ui_render_top_banner(lv_obj_t *page, nk_ui_screen screen);
 
+/* NT-03のアラーム鳴動画面を組み立てる。*/
+void nk_build_alarm_ringing(lv_obj_t *page);
+
 /* 各画面。page はスクロールする縦並びの入れ物 */
 void nk_build_home(lv_obj_t *page);
 void nk_build_record_day(lv_obj_t *page);

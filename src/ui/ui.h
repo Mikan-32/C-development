@@ -20,6 +20,7 @@ typedef enum nk_ui_screen {
   NK_UI_CURTAIN_CONNECT, /* BR-02 カーテンをつなぐ */
   NK_UI_AUTOMODE_SETUP,  /* BR-03 自動モードを有効にする */
   NK_UI_DEBUG,           /* PC デバッグ設定（ADR-0011） */
+  NK_UI_ALARM_RINGING,   /* NT-03 アラーム鳴動中 */
   NK_UI_SCREEN_COUNT
 } nk_ui_screen;
 

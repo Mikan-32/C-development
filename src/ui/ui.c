@@ -8,8 +8,8 @@
 #include "nk_ux7.h"
 #include "nk_widgets.h"
 #include "ui_alarm.h"
+#include "ui_alarm_ringing.h"
 #include "ui_internal.h"
-
 #include <SDL3/SDL.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -117,7 +117,8 @@ static int tab_of(nk_ui_screen screen) {
 
 static void update_tabs(void) {
   int active = tab_of(s_ui.current);
-  bool hide_bar = (s_ui.current == NK_UI_TRACKING);
+  bool hide_bar =
+      s_ui.current == NK_UI_TRACKING || s_ui.current == NK_UI_ALARM_RINGING;
   if (s_ui.tabbar != NULL) {
     lv_obj_set_hidden(s_ui.tabbar, hide_bar);
   }
@@ -142,6 +143,7 @@ static void build_screen(nk_ui_screen screen, int32_t scroll_y) {
       nk_build_alarm_settings, nk_build_settings,
       nk_build_bedroom,        nk_build_curtain_connect,
       nk_build_automode_setup, nk_build_debug,
+      nk_build_alarm_ringing,
   };
   if ((int)screen < 0 || (int)screen >= (int)NK_UI_SCREEN_COUNT ||
       s_ui.page == NULL) {
@@ -197,6 +199,14 @@ nk_ui_screen nk_ui_current(void) { return s_ui.current; }
 bool nk_ui_back(void) {
   if (nk_modal_is_open()) {
     nk_modal_close();
+    return true;
+  }
+  // 鳴動中は、戻る操作で停止や画面終了を行わない。
+  if (s_ui.current == NK_UI_ALARM_RINGING) {
+    if (nk_ui_alarm_ringing_is_active())
+      return false;
+
+    nk_ui_open(NK_UI_HOME);
     return true;
   }
   if (s_ui.current == NK_UI_TRACKING) {
@@ -282,6 +292,7 @@ void nk_ui_init(void) {
   // 操作先とアラーム設定の状態を初期化する。
   nk_ui_set_platform_actions(NULL);
   nk_ui_alarm_reset_settings();
+  nk_ui_alarm_ringing_reset();
 
   memset(&s_ui, 0, sizeof(s_ui));
   (void)nk_events_init();
@@ -313,6 +324,7 @@ void nk_ui_init(void) {
 // UIと接続先を解除し、状態管理・自動モード・カーテンを終了する。
 void nk_ui_deinit(void) {
   nk_modal_close();
+  nk_ui_alarm_ringing_reset();
   nk_ui_set_platform_actions(NULL);
   nk_ui_alarm_detach_database();
 

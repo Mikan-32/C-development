@@ -242,3 +242,22 @@ add_test(
 )
 
 set_tests_properties(analysis.golden PROPERTIES TIMEOUT 180)
+
+
+# NT-03：停止依頼・停止確認中・失敗後の再操作と時計表示を確認する。
+if(NK_BUILD_PC_UI)
+    add_executable(
+        nk_ui_alarm_ringing_check
+        unit/ui/test_ui_alarm_ringing.c
+    )
+    target_link_libraries(nk_ui_alarm_ringing_check PRIVATE
+        nk_ui
+        nk_alarm
+        nk_unity
+        nk_options
+    )
+    add_test(
+        NAME ui.alarm_ringing
+        COMMAND nk_ui_alarm_ringing_check
+    )
+endif()

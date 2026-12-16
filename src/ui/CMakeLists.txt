@@ -4,6 +4,7 @@
 add_library(nk_ui STATIC
     ui.c
     ui_alarm.c
+    ui_alarm_ringing.c
     nk_theme.c
     nk_ux7.c
     nk_ux7.h
