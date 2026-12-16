@@ -1,11 +1,18 @@
 /*
  * 画面の土台：下部タブ、画面の切り替え、画面どうしで共有する部品
  */
+#include "automode.h"
+#include "curtain.h"
+#include "nk_app_state.h"
+#include "nk_events.h"
+#include "nk_ux7.h"
 #include "nk_widgets.h"
 #include "ui_alarm.h"
 #include "ui_internal.h"
 
+#include <SDL3/SDL.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #define TAB_COUNT 4
@@ -17,10 +24,13 @@ static const nk_ui_screen k_tab_screens[TAB_COUNT] = {
     NK_UI_HOME, NK_UI_RECORD_DAY, NK_UI_NIGHT, NK_UI_SETTINGS};
 
 static struct {
+  lv_obj_t *root;
   lv_obj_t *page; /* タブの上の、スクロールする部分 */
+  lv_obj_t *tabbar;
   lv_obj_t *tab_labels[TAB_COUNT];
   lv_obj_t *tab_marks[TAB_COUNT];
   nk_ui_screen current;
+
 } s_ui;
 
 static nk_ui_platform_actions s_platform_actions;
@@ -37,15 +47,19 @@ static void on_measurement_action_clicked(lv_event_t *event) {
     s_platform_actions.open_measurement(s_platform_actions.userdata);
 }
 
-/* 操作が登録されている場合だけ、主ボタンの文面と動作を接続する。 */
-void nk_bind_measurement_action(lv_obj_t *button) {
-  if (s_platform_actions.open_measurement == NULL)
-    return;
+// 実機用の計測操作をボタンへ接続し、接続できた場合はtrueを返す。
+bool nk_bind_measurement_action(lv_obj_t *button) {
+  if (button == NULL || s_platform_actions.open_measurement == NULL)
+    return false;
+
   if (s_platform_actions.measurement_label != NULL)
     lv_label_set_text(lv_obj_get_child(button, 0),
                       s_platform_actions.measurement_label);
+
   lv_obj_add_event_cb(button, on_measurement_action_clicked, LV_EVENT_CLICKED,
                       NULL);
+
+  return true;
 }
 
 /* アプリ側のデータ管理があれば、共有画面の試作処理より先にそちらへ渡す。 */
@@ -87,9 +101,14 @@ static int tab_of(nk_ui_screen screen) {
   case NK_UI_HOME:
     return 0;
   case NK_UI_NIGHT:
+  case NK_UI_TRACKING:
+  case NK_UI_ALARM_SETTINGS:
     return 2;
   case NK_UI_SETTINGS:
   case NK_UI_BEDROOM:
+  case NK_UI_CURTAIN_CONNECT:
+  case NK_UI_AUTOMODE_SETUP:
+  case NK_UI_DEBUG:
     return 3;
   default:
     return 1;
@@ -98,6 +117,13 @@ static int tab_of(nk_ui_screen screen) {
 
 static void update_tabs(void) {
   int active = tab_of(s_ui.current);
+  bool hide_bar = (s_ui.current == NK_UI_TRACKING);
+  if (s_ui.tabbar != NULL) {
+    lv_obj_set_hidden(s_ui.tabbar, hide_bar);
+  }
+  if (s_ui.root != NULL) {
+    lv_obj_set_style_bg_color(s_ui.root, hide_bar ? NK_NIGHT : NK_BG, 0);
+  }
   for (int i = 0; i < TAB_COUNT; i++) {
     bool on = i == active;
     lv_obj_set_hidden(s_ui.tab_marks[i], !on);
@@ -108,22 +134,62 @@ static void update_tabs(void) {
   }
 }
 
-void nk_ui_open(nk_ui_screen screen) {
+static void build_screen(nk_ui_screen screen, int32_t scroll_y) {
   static void (*const k_build[NK_UI_SCREEN_COUNT])(lv_obj_t *) = {
-      nk_build_home,          nk_build_record_day, nk_build_record_week,
-      nk_build_record_detail, nk_build_night,      nk_build_settings,
-      nk_build_bedroom,
+      nk_build_home,           nk_build_record_day,
+      nk_build_record_week,    nk_build_record_detail,
+      nk_build_night,          nk_build_tracking,
+      nk_build_alarm_settings, nk_build_settings,
+      nk_build_bedroom,        nk_build_curtain_connect,
+      nk_build_automode_setup, nk_build_debug,
   };
   if ((int)screen < 0 || (int)screen >= (int)NK_UI_SCREEN_COUNT ||
       s_ui.page == NULL) {
     return;
   }
-  nk_modal_close();
   s_ui.current = screen;
   lv_obj_clean(s_ui.page);
-  lv_obj_scroll_to_y(s_ui.page, 0, LV_ANIM_OFF);
   k_build[screen](s_ui.page);
+  lv_obj_scroll_to_y(s_ui.page, scroll_y, LV_ANIM_OFF);
   update_tabs();
+}
+
+void nk_ui_open(nk_ui_screen screen) {
+  if ((int)screen < 0 || (int)screen >= (int)NK_UI_SCREEN_COUNT ||
+      s_ui.page == NULL) {
+    return;
+  }
+  nk_modal_close();
+  build_screen(screen, 0);
+}
+
+void nk_ui_refresh(void) {
+  if (s_ui.page == NULL) {
+    return;
+  }
+  int32_t y = lv_obj_get_scroll_y(s_ui.page);
+  if (y < 0) {
+    y = 0;
+  }
+  build_screen(s_ui.current, y);
+}
+
+bool nk_ui_handle_sdl_event(const void *sdl_event) {
+  if (sdl_event == NULL) {
+    return false;
+  }
+  nk_event_kind kind = NK_EVENT_STATE_NONE;
+  int32_t code = 0;
+  intptr_t data = 0;
+  if (!nk_events_decode((const SDL_Event *)sdl_event, &kind, &code, &data)) {
+    return false;
+  }
+  (void)code;
+  (void)data;
+  if (s_ui.page != NULL) {
+    nk_ui_refresh();
+  }
+  return true;
 }
 
 nk_ui_screen nk_ui_current(void) { return s_ui.current; }
@@ -133,11 +199,24 @@ bool nk_ui_back(void) {
     nk_modal_close();
     return true;
   }
+  if (s_ui.current == NK_UI_TRACKING) {
+    /* UX-2 4 章：計測中は誤って止めないため、戻るボタンでは閉じない */
+    return false;
+  }
   if (s_ui.current == NK_UI_RECORD_DETAIL) {
     nk_ui_open(NK_UI_RECORD_DAY);
     return true;
   }
-  if (s_ui.current == NK_UI_BEDROOM) {
+  if (s_ui.current == NK_UI_ALARM_SETTINGS) {
+    nk_ui_open(NK_UI_NIGHT);
+    return true;
+  }
+  if (s_ui.current == NK_UI_CURTAIN_CONNECT ||
+      s_ui.current == NK_UI_AUTOMODE_SETUP) {
+    nk_ui_open(NK_UI_BEDROOM);
+    return true;
+  }
+  if (s_ui.current == NK_UI_BEDROOM || s_ui.current == NK_UI_DEBUG) {
     nk_ui_open(NK_UI_SETTINGS);
     return true;
   }
@@ -177,10 +256,12 @@ void nk_on_click_open(lv_obj_t *obj, nk_ui_screen screen) {
 
 static void build_tabbar(lv_obj_t *root) {
   lv_obj_t *bar = nk_box(root, LV_FLEX_FLOW_ROW);
+  s_ui.tabbar = bar;
   lv_obj_set_height(bar, TAB_H);
   lv_obj_set_style_pad_column(bar, 0, 0);
   lv_obj_set_style_bg_color(bar, NK_TABBAR, 0);
   lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+
   lv_obj_set_style_border_side(bar, LV_BORDER_SIDE_TOP, 0);
   lv_obj_set_style_border_width(bar, 1, 0);
   lv_obj_set_style_border_color(bar, NK_CARD_2, 0);
@@ -198,10 +279,16 @@ static void build_tabbar(lv_obj_t *root) {
 }
 
 void nk_ui_init(void) {
+  // 操作先とアラーム設定の状態を初期化する。
   nk_ui_set_platform_actions(NULL);
   nk_ui_alarm_reset_settings();
+
   memset(&s_ui, 0, sizeof(s_ui));
+  (void)nk_events_init();
+  nk_app_state_init();
   lv_obj_t *root = lv_screen_active();
+  s_ui.root = root;
+  lv_obj_remove_style_all(root);
   lv_obj_set_style_bg_color(root, NK_BG, 0);
   lv_obj_set_style_bg_opa(root, LV_OPA_COVER, 0);
   lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
@@ -223,13 +310,18 @@ void nk_ui_init(void) {
   nk_ui_open(NK_UI_HOME);
 }
 
+// UIと接続先を解除し、状態管理・自動モード・カーテンを終了する。
 void nk_ui_deinit(void) {
   nk_modal_close();
   nk_ui_set_platform_actions(NULL);
   nk_ui_alarm_detach_database();
-  if (s_ui.page != NULL) {
+
+  if (s_ui.page != NULL)
     lv_obj_clean(lv_screen_active());
-  }
+
+  nk_app_state_deinit();
+  nk_automode_deinit();
+  nk_curtain_deinit();
   memset(&s_ui, 0, sizeof(s_ui));
 }
 
@@ -365,7 +457,8 @@ lv_obj_t *nk_stat(lv_obj_t *parent, const char *caption, const char *value,
   return cell;
 }
 
-lv_obj_t *nk_ring(lv_obj_t *parent, int32_t size, int32_t score) {
+lv_obj_t *nk_ring_styled(lv_obj_t *parent, int32_t size, int32_t score,
+                         bool reference_only) {
   lv_obj_t *arc = lv_arc_create(parent);
   lv_obj_set_size(arc, size, size);
   lv_arc_set_rotation(arc, 270);
@@ -379,12 +472,19 @@ lv_obj_t *nk_ring(lv_obj_t *parent, int32_t size, int32_t score) {
   lv_obj_set_style_arc_width(arc, 10, LV_PART_INDICATOR);
   lv_obj_set_style_arc_color(arc, NK_CARD_2, LV_PART_MAIN);
   lv_color_t arc_col =
-      (score >= 70) ? NK_GOOD : (score >= 55 ? NK_WARN : NK_SERIOUS);
+      reference_only
+          ? NK_INK_3
+          : (score >= 70 ? NK_GOOD : (score >= 55 ? NK_WARN : NK_SERIOUS));
   lv_obj_set_style_arc_color(arc, arc_col, LV_PART_INDICATOR);
   char text[8];
   lv_snprintf(text, sizeof(text), "%d", (int)score);
-  lv_obj_center(nk_text(arc, text, size / 3, true, NK_INK));
+  lv_obj_center(
+      nk_text(arc, text, size / 3, true, reference_only ? NK_INK_2 : NK_INK));
   return arc;
+}
+
+lv_obj_t *nk_ring(lv_obj_t *parent, int32_t size, int32_t score) {
+  return nk_ring_styled(parent, size, score, false);
 }
 
 lv_obj_t *nk_switch(lv_obj_t *parent, bool on) {
@@ -446,4 +546,140 @@ void nk_record_toggle(lv_obj_t *parent, bool week) {
       nk_on_click_open(half, i == 0 ? NK_UI_RECORD_DAY : NK_UI_RECORD_WEEK);
     }
   }
+}
+
+/* ---------------------------------------------------------------- UX-7
+ * 共通トップバナー */
+
+static void on_banner_retry_analysis(lv_event_t *e) {
+  (void)e;
+  nk_app_state_retry_analysis_async();
+  nk_ui_refresh();
+}
+
+static void on_banner_resume_tracking(lv_event_t *e) {
+  (void)e;
+  nk_app_state_resume_tracking();
+  nk_ui_open(NK_UI_TRACKING);
+}
+
+static void on_banner_open_placement(lv_event_t *e) {
+  (void)e;
+  nk_open_placement_check_modal();
+}
+
+static void on_banner_open_exact_alarm(lv_event_t *e) {
+  (void)e;
+  nk_app_state_open_system_settings("exact_alarm");
+  nk_ui_refresh();
+}
+
+static void on_banner_open_auto_pause_guide(lv_event_t *e) {
+  (void)e;
+  nk_app_state_snapshot app;
+  nk_app_state_get(&app);
+  nk_open_auto_pause_guide_modal(app.auto_pause_reason);
+}
+
+void nk_ui_render_top_banner(lv_obj_t *page, nk_ui_screen screen) {
+  nk_ux7_state_id st = nk_app_state_select_banner(screen);
+  if (st == NK_UX7_NONE) {
+    return;
+  }
+
+  nk_app_state_snapshot app;
+  nk_app_state_get(&app);
+  const nk_sleep_record *rec = (screen == NK_UI_RECORD_DETAIL)
+                                   ? nk_ui_store_selected()
+                                   : nk_ui_store_latest();
+  unsigned int rbits = (rec != NULL) ? rec->reasons : 0U;
+  if (app.debug_ai2_q >= 1 && app.debug_ai2_q <= 11) {
+    rbits = (1U << (unsigned int)app.debug_ai2_q);
+  }
+
+  nk_banner_config cfg;
+  memset(&cfg, 0, sizeof(cfg));
+
+  char auto_body[128];
+
+  switch (st) {
+  case NK_UX7_SAVING:
+    cfg.tone = NK_BANNER_PROGRESS;
+    cfg.title = "記録を保存しています";
+    break;
+  case NK_UX7_ANALYZING:
+    cfg.tone = NK_BANNER_PROGRESS;
+    cfg.title = "昨夜の記録を分析しています";
+    cfg.body = "前回の結果を表示しています";
+    break;
+  case NK_UX7_ANALYSIS_FAILED: {
+    const nk_ai2_reason_info *r11 = nk_ux7_reason_info(11);
+    cfg.tone = NK_BANNER_SERIOUS;
+    cfg.title = "分析を完了できませんでした";
+    cfg.body = "データは保存されています";
+    cfg.action_text = r11->next_text;
+    cfg.action_is_button = r11->action_is_button;
+    cfg.on_action = on_banner_retry_analysis;
+    break;
+  }
+  case NK_UX7_FAILED: {
+    int q = (app.debug_ai2_q == 2 || app.debug_ai2_q == 3)
+                ? app.debug_ai2_q
+                : (app.debug_state == NK_UX7_FAILED && rbits == 0
+                       ? 2
+                       : nk_ux7_pick_primary_reason(NK_UX7_FAILED, rbits));
+    const nk_ai2_reason_info *ri = nk_ux7_reason_info(q);
+    cfg.tone = NK_BANNER_SERIOUS;
+    cfg.title = ri->message;
+    cfg.action_text = ri->next_text;
+    cfg.action_is_button = ri->action_is_button;
+    break;
+  }
+  case NK_UX7_INSUFFICIENT: {
+    int q = (app.debug_ai2_q >= 5 && app.debug_ai2_q <= 7)
+                ? app.debug_ai2_q
+                : nk_ux7_pick_primary_reason(NK_UX7_INSUFFICIENT, rbits);
+    const nk_ai2_reason_info *ri = nk_ux7_reason_info(q);
+    cfg.tone = NK_BANNER_SERIOUS;
+    cfg.title = ri->message;
+    cfg.body =
+        (ri->detail != NULL && ri->detail[0] != '\0') ? ri->detail : NULL;
+    cfg.action_text = ri->next_text;
+    cfg.action_is_button = ri->action_is_button;
+    if (q == 7) {
+      cfg.on_action = on_banner_open_placement;
+    }
+    break;
+  }
+  case NK_UX7_TRACKING_INTERRUPTED:
+    cfg.tone = NK_BANNER_SERIOUS;
+    cfg.title = "計測が止まっています";
+    cfg.body = "（アプリが停止しました）";
+    cfg.action_text = "計測を再開する";
+    cfg.action_is_button = true;
+    cfg.on_action = on_banner_resume_tracking;
+    break;
+  case NK_UX7_PERM_EXACT_ALARM:
+    cfg.tone = NK_BANNER_SERIOUS;
+    cfg.title = "正確な時刻に鳴らすための許可がオフです";
+    cfg.body = "アラームと自動モードが使えません";
+    cfg.action_text = "設定を開く";
+    cfg.action_is_button = true;
+    cfg.on_action = on_banner_open_exact_alarm;
+    break;
+  case NK_UX7_AUTO_PAUSED:
+    cfg.tone = NK_BANNER_SERIOUS;
+    cfg.title = "自動モードを一時停止しています";
+    (void)snprintf(auto_body, sizeof(auto_body), "理由：%s",
+                   app.auto_pause_reason);
+    cfg.body = auto_body;
+    cfg.action_text = "直し方を見る";
+    cfg.action_is_button = true;
+    cfg.on_action = on_banner_open_auto_pause_guide;
+    break;
+  default:
+    return;
+  }
+
+  (void)nk_banner_create(page, &cfg);
 }

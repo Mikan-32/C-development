@@ -2,21 +2,30 @@
 
 #include "alarm_timer.h"
 #include "android_accel.h"
+#include "automode.h"
+#include "curtain.h"
 
 #include <SDL3/SDL_system.h>
 #include <android/log.h>
 #include <jni.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <time.h>
 
 #define NK_BRIDGE_TAG "NkAndroid"
 
 typedef struct nk_android_bridge_cache {
+    JavaVM *jvm;
     jclass bridge_class;
     jmethodID db_key;
     jmethodID night_start;
     jmethodID night_stop;
-    jmethodID capability;
+    jmethodID capability_fn;
+    jmethodID open_settings_fn;
+    jmethodID post_notice_fn;
+    jmethodID schedule_fn;
+    jmethodID cancel_fn;
+
     jmethodID alarm_schedule;
     jmethodID alarm_cancel;
     jmethodID alarm_clock;
@@ -24,6 +33,87 @@ typedef struct nk_android_bridge_cache {
 
 static nk_android_bridge_cache bridge;
 static atomic_int night_state = NK_ANDROID_NIGHT_STOPPED;
+
+static bool android_can_exact_alarm(void *userdata) {
+    int allowed = 0;
+    (void)userdata;
+    if (nk_android_bridge_capability(0, &allowed) != NK_OK) {
+        return false;
+    }
+    return allowed != 0;
+}
+
+static bool android_open_exact_alarm(void *userdata) {
+    (void)userdata;
+    return nk_android_bridge_open_settings(1) == NK_OK;
+}
+
+static bool android_schedule_alarm(int schedule_id, int64_t at_ms, const char *title,
+                                   const char *body, void *userdata) {
+    (void)userdata;
+    /* SCHED_ALARM = 0, SCHED_FLAG_SNOOZE = 1, timeout 10 分 */
+    return nk_android_bridge_schedule(schedule_id, at_ms, 0, 1, 600000, title, body) == NK_OK;
+}
+
+static bool android_schedule_curtain_open(int schedule_id, int64_t at_ms, const char *title,
+                                          const char *body, void *userdata) {
+    (void)userdata;
+    /* SCHED_CURTAIN_OPEN = 1 */
+    return nk_android_bridge_schedule(schedule_id, at_ms, 1, 0, 20000, title, body) == NK_OK;
+}
+
+static void android_cancel_schedule(int schedule_id, void *userdata) {
+    (void)userdata;
+    (void)nk_android_bridge_cancel_curtain(schedule_id);
+}
+
+static void android_post_notice(int kind, int notice_id, const char *title, const char *body,
+                                void *userdata) {
+    (void)userdata;
+    (void)nk_android_bridge_post_notice(kind, notice_id, title, body);
+}
+
+static void ensure_android_automode_ready(void) {
+    nk_automode_ops ops = {0};
+    ops.can_schedule_exact_alarm = android_can_exact_alarm;
+    ops.open_exact_alarm_settings = android_open_exact_alarm;
+    ops.schedule_alarm = android_schedule_alarm;
+    ops.schedule_curtain_open = android_schedule_curtain_open;
+    ops.cancel_schedule = android_cancel_schedule;
+    ops.post_notice = android_post_notice;
+
+    (void)nk_curtain_init();
+    (void)nk_automode_init();
+    nk_automode_set_ops(&ops);
+}
+
+void nk_android_bridge_init_automode(void) {
+    ensure_android_automode_ready();
+}
+
+static void sync_curtain_schedule_to_android(const nk_curtain_schedule *sched) {
+    if (sched == NULL) {
+        return;
+    }
+    int64_t now_ms = (int64_t)time(NULL) * 1000LL;
+    if (sched->open_enabled) {
+        int64_t next_ms =
+            nk_curtain_next_trigger_ms(sched->open_hour, sched->open_min, sched->repeat, now_ms);
+        (void)nk_android_bridge_schedule_curtain(NK_CURTAIN_SCHED_ID_OPEN, next_ms, 1, 20000,
+                                                 "カーテンを開けます", "予約時刻です");
+    } else {
+        (void)nk_android_bridge_cancel_curtain(NK_CURTAIN_SCHED_ID_OPEN);
+    }
+
+    if (sched->close_enabled) {
+        int64_t next_ms =
+            nk_curtain_next_trigger_ms(sched->close_hour, sched->close_min, sched->repeat, now_ms);
+        (void)nk_android_bridge_schedule_curtain(NK_CURTAIN_SCHED_ID_CLOSE, next_ms, 2, 20000,
+                                                 "カーテンを閉めます", "予約時刻です");
+    } else {
+        (void)nk_android_bridge_cancel_curtain(NK_CURTAIN_SCHED_ID_CLOSE);
+    }
+}
 
 static bool clear_exception(JNIEnv *env, const char *operation) {
     if ((*env)->ExceptionCheck(env)) {
@@ -48,6 +138,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
     if (local_class == NULL) {
         goto failed;
     }
+    bridge.jvm = vm;
     bridge.bridge_class = (jclass)(*env)->NewGlobalRef(env, local_class);
     (*env)->DeleteLocalRef(env, local_class);
     if (bridge.bridge_class == NULL) {
@@ -68,27 +159,54 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
     if (bridge.night_stop == NULL) {
         goto failed;
     }
-
-    bridge.capability = (*env)->GetStaticMethodID(env, bridge.bridge_class, "capability", "(I)Z");
-    if (bridge.capability == NULL) {
+    bridge.capability_fn =
+        (*env)->GetStaticMethodID(env, bridge.bridge_class, "capability", "(I)Z");
+    if (bridge.capability_fn == NULL) {
         goto failed;
     }
+    bridge.open_settings_fn =
+        (*env)->GetStaticMethodID(env, bridge.bridge_class, "openSettings", "(I)Z");
+    if (bridge.open_settings_fn == NULL) {
+        goto failed;
+    }
+    bridge.post_notice_fn = (*env)->GetStaticMethodID(env, bridge.bridge_class, "postNotice",
+                                                      "(IILjava/lang/String;Ljava/lang/String;)V");
+    if (bridge.post_notice_fn == NULL) {
+        goto failed;
+    }
+    bridge.schedule_fn = (*env)->GetStaticMethodID(env, bridge.bridge_class, "schedule",
+                                                   "(IJIIILjava/lang/String;Ljava/lang/String;)Z");
+    if (bridge.schedule_fn == NULL) {
+        goto failed;
+    }
+    bridge.cancel_fn = (*env)->GetStaticMethodID(env, bridge.bridge_class, "cancel", "(I)V");
+    if (bridge.cancel_fn == NULL) {
+        goto failed;
+    }
+
+    // CS-8で使用しているアラーム予約処理の呼び出し先を取得する。
     bridge.alarm_schedule = (*env)->GetStaticMethodID(
         env, bridge.bridge_class, "alarmSchedule", "(IJZILjava/lang/String;Ljava/lang/String;)I");
-    if (bridge.alarm_schedule == NULL) {
+
+    if (bridge.alarm_schedule == NULL)
         goto failed;
-    }
+
+    // CS-8で使用している予約取り消し処理の呼び出し先を取得する。
     bridge.alarm_cancel =
         (*env)->GetStaticMethodID(env, bridge.bridge_class, "alarmCancel", "(I)I");
+
     if (bridge.alarm_cancel == NULL)
         goto failed;
 
+    // 日時変換が未接続でも、計測や画面の起動は継続できるようにする。
     bridge.alarm_clock =
         (*env)->GetStaticMethodID(env, bridge.bridge_class, "alarmClock", "(IIII)[J");
-    /* 日時変換のKotlin実装が未接続でも、既存の計測・画面は起動できる。 */
+
     if (bridge.alarm_clock == NULL)
         (void)clear_exception(env, "optional alarmClock");
 
+    // mainのカーテン予約処理を、Androidの予約処理へ接続する。
+    nk_curtain_set_platform_scheduler(sync_curtain_schedule_to_android);
     (void)__android_log_print(ANDROID_LOG_INFO, NK_BRIDGE_TAG, "NativeBridge ready");
     return JNI_VERSION_1_6;
 
@@ -117,6 +235,13 @@ JNIEXPORT void JNICALL JNI_OnUnload(JavaVM *vm, void *reserved) {
 static JNIEnv *current_env(void) {
     if (bridge.bridge_class == NULL) {
         return NULL;
+    }
+    if (bridge.jvm != NULL) {
+        JNIEnv *env = NULL;
+        if ((*bridge.jvm)->GetEnv(bridge.jvm, (void **)&env, JNI_VERSION_1_6) == JNI_OK &&
+            env != NULL) {
+            return env;
+        }
     }
     return (JNIEnv *)SDL_GetAndroidJNIEnv();
 }
@@ -256,28 +381,26 @@ nk_android_night_state nk_android_bridge_night_state(void) {
     return (nk_android_night_state)atomic_load(&night_state);
 }
 
-/* Androidの3種類の許可を読み取り、すべて取得できた場合だけ結果を返す。 */
+// 3種類の許可を確認し、すべて確認できた場合だけ結果を書き込む。
 nk_result nk_android_bridge_alarm_permissions(nk_android_alarm_permissions *out_permissions) {
-    if (out_permissions == NULL) {
+    if (out_permissions == NULL)
         return NK_ERROR_ARGUMENT;
-    }
-    JNIEnv *env = current_env();
-    if (env == NULL) {
-        return NK_ERROR_IO;
-    }
 
     nk_android_alarm_permissions permissions = {0};
     bool *outputs[] = {&permissions.exact_alarm, &permissions.full_screen,
                        &permissions.notifications};
-    /* NativeBridgeのCAP_EXACT_ALARM=0、CAP_FULL_SCREEN_INTENT=1、CAP_NOTIFICATIONS=2。 */
-    for (jint cap = 0; cap < 3; ++cap) {
-        jboolean allowed =
-            (*env)->CallStaticBooleanMethod(env, bridge.bridge_class, bridge.capability, cap);
-        if (clear_exception(env, "alarm capability")) {
-            return NK_ERROR_IO;
-        }
-        *outputs[cap] = allowed == JNI_TRUE;
+
+    // Android側の番号は、正確な予約=0、全画面通知=1、通知=2。
+    for (int capability = 0; capability < 3; capability++) {
+        int allowed = 0;
+        nk_result result = nk_android_bridge_capability(capability, &allowed);
+
+        if (result != NK_OK)
+            return result;
+
+        *outputs[capability] = allowed != 0;
     }
+
     *out_permissions = permissions;
     return NK_OK;
 }
@@ -393,30 +516,139 @@ nk_result nk_android_bridge_alarm_cancel(int id) {
     return alarm_result(result);
 }
 
-nk_result nk_android_bridge_notifications_allowed(int *out_allowed) {
-    JNIEnv *env;
-    jmethodID method;
-    jboolean allowed;
+// 指定されたAndroid機能の許可状態を問い合わせる。
+nk_result nk_android_bridge_capability(int cap, int *out_allowed) {
+    if (out_allowed == NULL)
+        return NK_ERROR_ARGUMENT;
 
-    if (out_allowed == NULL) {
+    *out_allowed = 0;
+
+    JNIEnv *env = current_env();
+
+    if (env == NULL || bridge.capability_fn == NULL)
+        return NK_ERROR_IO;
+
+    jboolean allowed =
+        (*env)->CallStaticBooleanMethod(env, bridge.bridge_class, bridge.capability_fn, (jint)cap);
+
+    if (clear_exception(env, "capability"))
+        return NK_ERROR_IO;
+
+    *out_allowed = allowed == JNI_TRUE;
+    return NK_OK;
+}
+
+// 通知の許可状態を、共通の許可確認処理で問い合わせる。
+nk_result nk_android_bridge_notifications_allowed(int *out_allowed) {
+    return nk_android_bridge_capability(2, out_allowed);
+}
+
+nk_result nk_android_bridge_open_settings(int page) {
+    JNIEnv *env = current_env();
+    jboolean ok;
+
+    if (env == NULL || bridge.open_settings_fn == NULL) {
+        return NK_ERROR_IO;
+    }
+    ok = (*env)->CallStaticBooleanMethod(env, bridge.bridge_class, bridge.open_settings_fn,
+                                         (jint)page);
+    if (clear_exception(env, "openSettings") || ok != JNI_TRUE) {
+        return NK_ERROR_IO;
+    }
+    return NK_OK;
+}
+
+nk_result nk_android_bridge_post_notice(int kind, int id, const char *title, const char *body) {
+    JNIEnv *env;
+    jstring j_title = NULL;
+    jstring j_body = NULL;
+    nk_result result = NK_ERROR_IO;
+
+    if (title == NULL || body == NULL) {
         return NK_ERROR_ARGUMENT;
     }
-    *out_allowed = 0;
+    env = current_env();
+    if (env == NULL || bridge.post_notice_fn == NULL) {
+        return NK_ERROR_IO;
+    }
+
+    j_title = (*env)->NewStringUTF(env, title);
+    if (clear_exception(env, "postNotice title") || j_title == NULL) {
+        goto cleanup;
+    }
+    j_body = (*env)->NewStringUTF(env, body);
+    if (clear_exception(env, "postNotice body") || j_body == NULL) {
+        goto cleanup;
+    }
+    (*env)->CallStaticVoidMethod(env, bridge.bridge_class, bridge.post_notice_fn, (jint)kind,
+                                 (jint)id, j_title, j_body);
+    if (!clear_exception(env, "postNotice")) {
+        result = NK_OK;
+    }
+
+cleanup:
+    if (j_body != NULL) {
+        (*env)->DeleteLocalRef(env, j_body);
+    }
+    if (j_title != NULL) {
+        (*env)->DeleteLocalRef(env, j_title);
+    }
+    return result;
+}
+
+nk_result nk_android_bridge_schedule(int schedule_id, int64_t at_ms, int kind, int flags,
+                                     int timeout_ms, const char *title, const char *body) {
+    JNIEnv *env;
+    jstring j_title = NULL;
+    jstring j_body = NULL;
+    jboolean ok;
+    nk_result result = NK_ERROR_IO;
+
+    if (title == NULL || body == NULL) {
+        return NK_ERROR_ARGUMENT;
+    }
     env = current_env();
     if (env == NULL) {
         return NK_ERROR_IO;
     }
-    method = (*env)->GetStaticMethodID(env, bridge.bridge_class, "capability", "(I)Z");
-    if (clear_exception(env, "notification capability") || method == NULL) {
-        return NK_ERROR_IO;
+
+    j_title = (*env)->NewStringUTF(env, title);
+    if (clear_exception(env, "schedule title") || j_title == NULL) {
+        goto cleanup;
+    }
+    j_body = (*env)->NewStringUTF(env, body);
+    if (clear_exception(env, "schedule body") || j_body == NULL) {
+        goto cleanup;
+    }
+    ok = (*env)->CallStaticBooleanMethod(env, bridge.bridge_class, bridge.schedule_fn,
+                                         (jint)schedule_id, (jlong)at_ms, (jint)kind, (jint)flags,
+                                         (jint)timeout_ms, j_title, j_body);
+    if (!clear_exception(env, "schedule") && ok == JNI_TRUE) {
+        result = NK_OK;
     }
 
-    allowed = (*env)->CallStaticBooleanMethod(env, bridge.bridge_class, method, (jint)2);
-    if (clear_exception(env, "notification capability")) {
+cleanup:
+    if (j_body != NULL) {
+        (*env)->DeleteLocalRef(env, j_body);
+    }
+    if (j_title != NULL) {
+        (*env)->DeleteLocalRef(env, j_title);
+    }
+    return result;
+}
+
+nk_result nk_android_bridge_schedule_curtain(int schedule_id, int64_t at_ms, int kind,
+                                             int timeout_ms, const char *title, const char *body) {
+    return nk_android_bridge_schedule(schedule_id, at_ms, kind, 0, timeout_ms, title, body);
+}
+
+nk_result nk_android_bridge_cancel_curtain(int schedule_id) {
+    JNIEnv *env = current_env();
+    if (env == NULL) {
         return NK_ERROR_IO;
     }
-    *out_allowed = allowed == JNI_TRUE;
-    return NK_OK;
+    (*env)->CallStaticVoidMethod(env, bridge.bridge_class, bridge.cancel_fn, (jint)schedule_id);
+    return clear_exception(env, "cancel") ? NK_ERROR_IO : NK_OK;
 }
 
 JNIEXPORT void JNICALL Java_io_github_mikan32_nemunoki_platform_NativeBridge_nativeOnNightService(
@@ -440,6 +672,62 @@ JNIEXPORT void JNICALL Java_io_github_mikan32_nemunoki_platform_NativeBridge_nat
                               names[state]);
 }
 
+JNIEXPORT void JNICALL Java_io_github_mikan32_nemunoki_platform_NativeBridge_nativeOnScheduled(
+    JNIEnv *env, jclass bridge_class, jint id, jint kind, jint timeout_ms);
+
+JNIEXPORT void JNICALL Java_io_github_mikan32_nemunoki_platform_NativeBridge_nativeOnScheduled(
+    JNIEnv *env, jclass bridge_class, jint id, jint kind, jint timeout_ms) {
+    (void)env;
+    (void)bridge_class;
+
+    /* 自動モードのアラーム到来（id=201 または kind=SCHED_ALARM(0)） */
+    if (id == NK_AUTOMODE_SCHED_ID_ALARM || kind == 0) {
+        ensure_android_automode_ready();
+        nk_result rc = nk_automode_on_scheduled_alarm();
+        (void)__android_log_print(rc == NK_OK ? ANDROID_LOG_INFO : ANDROID_LOG_WARN, NK_BRIDGE_TAG,
+                                  "Scheduled automode alarm (id=%d) result=%d", (int)id, (int)rc);
+        return;
+    }
+
+    /* 自動モードのカーテン静音開け（id=202） */
+    if (id == NK_AUTOMODE_SCHED_ID_CURTAIN_OPEN) {
+        ensure_android_automode_ready();
+        if (timeout_ms > 0 && timeout_ms < 45000) {
+            nk_curtain_set_timing_ms(2000, timeout_ms / 3, 2000, 3000);
+            nk_automode_set_retry_delays_ms(2000, 3000);
+        }
+        nk_result rc = nk_automode_on_scheduled_curtain_open();
+        (void)__android_log_print(rc == NK_OK ? ANDROID_LOG_INFO : ANDROID_LOG_WARN, NK_BRIDGE_TAG,
+                                  "Scheduled automode curtain open result=%d", (int)rc);
+        return;
+    }
+
+    /* 手動予約：NativeBridge.SCHED_CURTAIN_OPEN = 1, SCHED_CURTAIN_CLOSE = 2 */
+    if (kind == 1 || kind == 2) {
+        bool open_action = (kind == 1);
+        time_t now = time(NULL);
+        struct tm tm_val;
+        (void)localtime_r(&now, &tm_val);
+        bool is_weekday = (tm_val.tm_wday >= 1 && tm_val.tm_wday <= 5);
+
+        ensure_android_automode_ready();
+        if (timeout_ms > 0 && timeout_ms < 45000) {
+            nk_curtain_set_timing_ms(2000, timeout_ms / 2, 3000, 5000);
+        }
+        nk_result rc = nk_curtain_execute_scheduled(open_action, is_weekday);
+        (void)__android_log_print(rc == NK_OK ? ANDROID_LOG_INFO : ANDROID_LOG_WARN, NK_BRIDGE_TAG,
+                                  "Scheduled curtain action (open=%d) result=%d",
+                                  open_action ? 1 : 0, (int)rc);
+
+        /* 自動モードがオフのときだけ次回の手動予約を翌日に再登録する */
+        if (!nk_curtain_is_manual_schedule_suppressed()) {
+            nk_curtain_snapshot snap;
+            nk_curtain_get_snapshot(&snap);
+            sync_curtain_schedule_to_android(&snap.schedule);
+        }
+    }
+}
+
 JNIEXPORT void JNICALL
 Java_io_github_mikan32_nemunoki_platform_NativeBridge_nativeOnNotificationAction(
     JNIEnv *env, jclass bridge_class, jint action, jint id, jint timeout_ms);
@@ -449,13 +737,19 @@ Java_io_github_mikan32_nemunoki_platform_NativeBridge_nativeOnNotificationAction
     JNIEnv *env, jclass bridge_class, jint action, jint id, jint timeout_ms) {
     (void)env;
     (void)bridge_class;
-    (void)id;
     (void)timeout_ms;
-
-    if (action == 2) {
+    // 通知の計測停止操作を、共通の操作番号で判定する。
+    if (action == NK_AUTOMODE_ACT_STOP_TRACKING) {
         nk_result result = nk_android_bridge_night_stop();
         (void)__android_log_print(result == NK_OK ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR,
                                   NK_BRIDGE_TAG, "Notification stop request: %d", (int)result);
+    } else if (action == NK_AUTOMODE_ACT_SKIP || action == NK_AUTOMODE_ACT_OFF) {
+        /* 通知の「次の 1 回だけスキップ」「自動モードを止める」（ADR-0004 / ADR-0009） */
+        ensure_android_automode_ready();
+        nk_on_notification_action((int)action, (int)id);
+        (void)__android_log_print(ANDROID_LOG_INFO, NK_BRIDGE_TAG,
+                                  "Automode notification action handled: action=%d id=%d",
+                                  (int)action, (int)id);
     } else {
         (void)__android_log_print(ANDROID_LOG_INFO, NK_BRIDGE_TAG,
                                   "Notification action not implemented here: %d", (int)action);

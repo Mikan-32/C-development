@@ -7,24 +7,29 @@
 #include <stddef.h>
 #include <stdint.h>
 #define NK_ANDROID_DB_KEY_SIZE 32
+
+// 夜間サービスで、マイク使用と音声再生を指定するフラグ。
 typedef enum nk_android_night_flag {
     NK_ANDROID_NIGHT_MIC = 1,
     NK_ANDROID_NIGHT_PLAYBACK = 2
 } nk_android_night_flag;
-nk_result nk_android_bridge_db_key(unsigned char *out_key, size_t key_size);
-void nk_android_bridge_clear_key(void *key, size_t key_size);
-nk_result nk_android_bridge_night_start(unsigned int flags, const char *title, const char *body);
-nk_result nk_android_bridge_night_stop(void);
 
-nk_result nk_android_bridge_night_stop_now(void);
+// Kotlinから通知されるサービス状態の数値に合わせる。
 typedef enum nk_android_night_state {
     NK_ANDROID_NIGHT_STARTED = 0,
     NK_ANDROID_NIGHT_STOPPED = 1,
     NK_ANDROID_NIGHT_FAILED = 2
 } nk_android_night_state;
+
+void nk_android_bridge_clear_key(void *key, size_t key_size);
+nk_result nk_android_bridge_db_key(unsigned char *out_key, size_t key_size);
+nk_result nk_android_bridge_night_start(unsigned int flags, const char *title, const char *body);
+nk_result nk_android_bridge_night_stop(void);
+nk_result nk_android_bridge_night_stop_now(void);
 nk_android_night_state nk_android_bridge_night_state(void);
 nk_result nk_android_bridge_notifications_allowed(int *out_allowed);
 
+// 現在のUTC時刻と、各曜日のアラーム候補時刻をまとめる。
 typedef struct nk_android_alarm_clock {
     int64_t utc_now_ms;
     int weekday;
@@ -32,17 +37,18 @@ typedef struct nk_android_alarm_clock {
     int64_t weekend_ms[7];
 } nk_android_alarm_clock;
 
-/* 同じ日時・タイムゾーンの候補を受け取る。未接続はNK_ERROR_NOT_RUNNING。 */
+// 同じ日時・タイムゾーンの候補を取得する。未接続ならNK_ERROR_NOT_RUNNINGを返す。
 nk_result nk_android_bridge_alarm_clock(const nk_alarm_settings *settings,
                                         nk_android_alarm_clock *out_clock);
 
+// アラームに関係するAndroidの許可状態。
 typedef struct nk_android_alarm_permissions {
     bool exact_alarm;
     bool full_screen;
     bool notifications;
 } nk_android_alarm_permissions;
 
-/* アラーム関連の許可を確認する。成功時だけ出力を書き換える。 */
+// アラーム関連の許可を確認する。成功した場合だけ出力を書き換える。
 nk_result nk_android_bridge_alarm_permissions(nk_android_alarm_permissions *out_permissions);
 
 /*
@@ -55,6 +61,30 @@ nk_result nk_android_bridge_alarm_permissions(nk_android_alarm_permissions *out_
 nk_result nk_android_bridge_alarm_schedule(int id, int64_t at_utc_ms, bool snooze_allowed,
                                            const char *title, const char *body);
 
-/* 未発火の予約を取り消す。すでに鳴っている通知の停止は別の操作。 */
+// 未発火の予約を取り消す。既に鳴っている通知の停止とは別の操作。
 nk_result nk_android_bridge_alarm_cancel(int id);
+
+// 指定したAndroid機能の許可状態を確認する。
+nk_result nk_android_bridge_capability(int cap, int *out_allowed);
+
+// 指定したAndroidの設定画面を開く。
+nk_result nk_android_bridge_open_settings(int page);
+
+// 指定した種類とIDで通知を表示する。
+nk_result nk_android_bridge_post_notice(int kind, int id, const char *title, const char *body);
+
+// 自動モードなどから使う共通の予約登録を、JNI経由で依頼する。
+nk_result nk_android_bridge_schedule(int schedule_id, int64_t at_ms, int kind, int flags,
+                                     int timeout_ms, const char *title, const char *body);
+
+// カーテンを開閉する予約を登録する。
+nk_result nk_android_bridge_schedule_curtain(int schedule_id, int64_t at_ms, int kind,
+                                             int timeout_ms, const char *title, const char *body);
+
+// カーテンの予約を取り消す。
+nk_result nk_android_bridge_cancel_curtain(int schedule_id);
+
+// 自動モードからAndroid機能を使うための接続処理を初期化する。
+void nk_android_bridge_init_automode(void);
+
 #endif

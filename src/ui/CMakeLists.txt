@@ -5,10 +5,15 @@ add_library(nk_ui STATIC
     ui.c
     ui_alarm.c
     nk_theme.c
+    nk_ux7.c
+    nk_ux7.h
+    nk_app_state.c
+    nk_app_state.h
     scr_home.c
     scr_record.c
     scr_night.c
     scr_settings.c
+    scr_debug.c
     ui_agreement.c
     ui_permissions.c
     ui_privacy_settings.c
@@ -19,4 +24,17 @@ add_library(nk_ui STATIC
     nk_widgets.h
 )
 target_include_directories(nk_ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(nk_ui PUBLIC lvgl nk_alarm nk_data PRIVATE nk_options)
+# UIから使うアラーム・保存・自動モード・状態通知の依存先をまとめる。
+target_link_libraries(nk_ui
+    PUBLIC
+        lvgl
+        nk_alarm
+        nk_data
+        nk_curtain
+        nk_automode
+        nk_events
+        nk_analysis
+    PRIVATE
+        SDL3::SDL3
+        nk_options
+)
