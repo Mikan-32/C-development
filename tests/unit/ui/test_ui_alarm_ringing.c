@@ -232,6 +232,114 @@ static void test_stop_status_survives_screen_refresh(void) {
   TEST_ASSERT_TRUE(contains_label(lv_screen_active(), "停止中"));
 }
 
+// テスト用に、停止操作が呼ばれた回数を記録する。
+static void snooze_check_on_stop(lv_event_t *event) {
+  int *counts = lv_event_get_user_data(event);
+  ++counts[0];
+}
+
+// テスト用に、スヌーズ操作が呼ばれた回数を記録する。
+static void snooze_check_on_snooze(lv_event_t *event) {
+  int *counts = lv_event_get_user_data(event);
+  ++counts[1];
+}
+
+// 残り回数を表示し、スヌーズだけを依頼することを確認する。
+static void test_snooze_button_requests_without_changing_count(void) {
+  int counts[2] = {0};
+  nk_alarm alarm = {.state = NK_ALARM_RINGING, .used_count = 0, .max_count = 3};
+  nk_ui_alarm_ringing_config config = {.alarm = &alarm,
+                                       .clock_text = "06:30",
+                                       .on_stop = snooze_check_on_stop,
+                                       .userdata = counts,
+                                       .snooze_min = 5,
+                                       .on_snooze = snooze_check_on_snooze};
+
+  lv_obj_t *test_parent = lv_obj_create(lv_screen_active());
+  nk_ui_alarm_ringing_view snooze_view = {0};
+
+  TEST_ASSERT_TRUE(
+      nk_ui_alarm_ringing_build(test_parent, &config, &snooze_view));
+  TEST_ASSERT_NOT_NULL(snooze_view.snooze_button);
+
+  const char *text =
+      lv_label_get_text(lv_obj_get_child(snooze_view.snooze_button, 0));
+  TEST_ASSERT_NOT_NULL(strstr(text, "あと3回"));
+
+  (void)lv_obj_send_event(snooze_view.snooze_button, LV_EVENT_CLICKED, NULL);
+
+  TEST_ASSERT_EQUAL_INT(0, counts[0]);
+  TEST_ASSERT_EQUAL_INT(1, counts[1]);
+  TEST_ASSERT_EQUAL_INT(0, alarm.used_count);
+  TEST_ASSERT_EQUAL_INT(NK_ALARM_RINGING, alarm.state);
+
+  lv_obj_delete(test_parent);
+}
+
+// 上限に達したら、スヌーズボタンを作らないことを確認する。
+static void test_snooze_button_is_absent_at_limit(void) {
+  int counts[2] = {0};
+  nk_alarm alarm = {.state = NK_ALARM_RINGING, .used_count = 3, .max_count = 3};
+  nk_ui_alarm_ringing_config config = {.alarm = &alarm,
+                                       .on_stop = snooze_check_on_stop,
+                                       .userdata = counts,
+                                       .snooze_min = 5,
+                                       .on_snooze = snooze_check_on_snooze};
+
+  lv_obj_t *test_parent = lv_obj_create(lv_screen_active());
+  nk_ui_alarm_ringing_view snooze_view = {0};
+
+  TEST_ASSERT_TRUE(
+      nk_ui_alarm_ringing_build(test_parent, &config, &snooze_view));
+  TEST_ASSERT_NULL(snooze_view.snooze_button);
+  TEST_ASSERT_FALSE(
+      lv_obj_has_state(snooze_view.stop_button, LV_STATE_DISABLED));
+
+  lv_obj_delete(test_parent);
+}
+
+// 予約中は再操作を防ぎ、失敗後は再び操作できることを確認する。
+static void test_snooze_pending_and_failure_display(void) {
+  int counts[2] = {0};
+  nk_alarm alarm = {.state = NK_ALARM_RINGING, .used_count = 0, .max_count = 3};
+  nk_ui_alarm_ringing_config config = {.alarm = &alarm,
+                                       .on_stop = snooze_check_on_stop,
+                                       .userdata = counts,
+                                       .snooze_min = 5,
+                                       .snooze_pending = true,
+                                       .on_snooze = snooze_check_on_snooze};
+
+  lv_obj_t *test_parent = lv_obj_create(lv_screen_active());
+  nk_ui_alarm_ringing_view snooze_view = {0};
+
+  TEST_ASSERT_TRUE(
+      nk_ui_alarm_ringing_build(test_parent, &config, &snooze_view));
+  TEST_ASSERT_TRUE(
+      lv_obj_has_state(snooze_view.stop_button, LV_STATE_DISABLED));
+  TEST_ASSERT_TRUE(
+      lv_obj_has_state(snooze_view.snooze_button, LV_STATE_DISABLED));
+  TEST_ASSERT_EQUAL_STRING("スヌーズを予約しています",
+                           lv_label_get_text(snooze_view.status));
+
+  lv_obj_delete(test_parent);
+
+  config.snooze_pending = false;
+  config.snooze_failed = true;
+  test_parent = lv_obj_create(lv_screen_active());
+
+  TEST_ASSERT_TRUE(
+      nk_ui_alarm_ringing_build(test_parent, &config, &snooze_view));
+  TEST_ASSERT_FALSE(
+      lv_obj_has_state(snooze_view.stop_button, LV_STATE_DISABLED));
+  TEST_ASSERT_FALSE(
+      lv_obj_has_state(snooze_view.snooze_button, LV_STATE_DISABLED));
+  TEST_ASSERT_NOT_NULL(
+      strstr(lv_label_get_text(snooze_view.status), "予約できませんでした"));
+  TEST_ASSERT_EQUAL_INT(0, alarm.used_count);
+
+  lv_obj_delete(test_parent);
+}
+
 // ウィンドウを作らず、メモリー上の表示先で画面のテストを実行する。
 int main(void) {
   lv_init();
@@ -258,6 +366,9 @@ int main(void) {
   RUN_TEST(test_invalid_arguments_are_rejected);
   RUN_TEST(test_ringing_screen_blocks_back_until_stopped);
   RUN_TEST(test_stop_status_survives_screen_refresh);
+  RUN_TEST(test_snooze_button_requests_without_changing_count);
+  RUN_TEST(test_snooze_button_is_absent_at_limit);
+  RUN_TEST(test_snooze_pending_and_failure_display);
   int failures = UNITY_END();
 
   nk_theme_deinit();

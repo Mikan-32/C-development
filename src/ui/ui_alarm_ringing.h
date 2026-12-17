@@ -14,6 +14,10 @@ typedef struct nk_ui_alarm_ringing_config {
   bool stop_failed;
   lv_event_cb_t on_stop;
   void *userdata;
+  int snooze_min;
+  bool snooze_pending;
+  bool snooze_failed;
+  lv_event_cb_t on_snooze;
 } nk_ui_alarm_ringing_config;
 
 // 作成した画面の部品。メンバーの変更は、このヘッダーの関数に任せる。
@@ -23,6 +27,7 @@ typedef struct nk_ui_alarm_ringing_view {
   lv_obj_t *status;
   lv_obj_t *stop_button;
   bool stop_connected;
+  lv_obj_t *snooze_button;
 } nk_ui_alarm_ringing_view;
 
 /*
@@ -63,5 +68,14 @@ void nk_ui_alarm_ringing_reset(void);
 
 // 登録されたアラームが鳴動中かを返す。
 bool nk_ui_alarm_ringing_is_active(void);
+
+// 停止とスヌーズの操作先を登録して、NT-03を開く。
+bool nk_ui_alarm_ringing_open_with_snooze(const nk_alarm *alarm, int snooze_min,
+                                          lv_event_cb_t on_stop,
+                                          lv_event_cb_t on_snooze,
+                                          void *userdata);
+
+// 現在の鳴動画面について、スヌーズ予約中・失敗の表示を更新する。
+void nk_ui_alarm_ringing_set_active_snooze_status(bool pending, bool failed);
 
 #endif

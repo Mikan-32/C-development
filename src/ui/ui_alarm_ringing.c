@@ -2,6 +2,8 @@
 #include "nk_app_state.h"
 #include "ui_internal.h"
 
+#include <stdio.h>
+
 // 表示中の時計を更新する。時刻が未取得なら、そのことが分かる表示にする。
 void nk_ui_alarm_ringing_set_clock(const nk_ui_alarm_ringing_view *view,
                                    const char *clock_text) {
@@ -47,6 +49,38 @@ void nk_ui_alarm_ringing_set_stop_status(const nk_ui_alarm_ringing_view *view,
     lv_obj_add_state(view->stop_button, LV_STATE_DISABLED);
   else
     lv_obj_remove_state(view->stop_button, LV_STATE_DISABLED);
+  // 操作中は、停止とスヌーズを同時に押せないようにする。
+  if (view->snooze_button != NULL) {
+    if (pending || !view->stop_connected)
+      lv_obj_add_state(view->snooze_button, LV_STATE_DISABLED);
+    else
+      lv_obj_remove_state(view->snooze_button, LV_STATE_DISABLED);
+  }
+}
+
+// 停止とスヌーズの状態をまとめて表示し、処理中の再操作を防ぐ。
+static void set_operation_status(const nk_ui_alarm_ringing_view *view,
+                                 bool stop_pending, bool stop_failed,
+                                 bool snooze_pending, bool snooze_failed) {
+  if (view == NULL)
+    return;
+
+  nk_ui_alarm_ringing_set_stop_status(view, stop_pending || snooze_pending,
+                                      stop_failed);
+
+  if (view->status == NULL || view->stop_button == NULL)
+    return;
+
+  if (snooze_pending) {
+    lv_label_set_text(view->status, "スヌーズを予約しています");
+    lv_label_set_text(lv_obj_get_child(view->stop_button, 0), "止める");
+  } else if (snooze_failed && !stop_pending && !stop_failed &&
+             view->stop_connected) {
+    lv_label_set_text(
+        view->status,
+        "スヌーズを予約できませんでした。もう一度操作してください");
+    lv_obj_set_style_text_color(view->status, NK_SERIOUS, 0);
+  }
 }
 
 // アラームの状態を読み取り、時計・案内・停止ボタンを作る。
@@ -58,6 +92,11 @@ bool nk_ui_alarm_ringing_build(lv_obj_t *parent,
     return false;
 
   if (config->alarm->state != NK_ALARM_RINGING)
+    return false;
+
+  // スヌーズの操作先がある場合は、選択可能な分数だけを受け付ける。
+  if (config->on_snooze != NULL && config->snooze_min != 5 &&
+      config->snooze_min != 10 && config->snooze_min != 15)
     return false;
 
   nk_ui_alarm_ringing_view view = {0};
@@ -92,9 +131,29 @@ bool nk_ui_alarm_ringing_build(lv_obj_t *parent,
     lv_obj_add_event_cb(view.stop_button, config->on_stop, LV_EVENT_CLICKED,
                         config->userdata);
 
+  // 操作先が接続され、残り回数がある場合だけスヌーズボタンを作る。
+  if (config->on_snooze != NULL &&
+      nk_alarm_can_snooze(config->alarm->used_count,
+                          config->alarm->max_count)) {
+    char text[96];
+    int remaining = config->alarm->max_count - config->alarm->used_count;
+
+    (void)snprintf(text, sizeof(text), "%d分後にもう一度（あと%d回）",
+                   config->snooze_min, remaining);
+
+    view.snooze_button = nk_button(view.root, text, false);
+    lv_obj_set_width(view.snooze_button, LV_PCT(100));
+    lv_obj_set_height(view.snooze_button, 56);
+    lv_obj_set_style_opa(view.snooze_button, LV_OPA_50, LV_STATE_DISABLED);
+
+    // ボタンは依頼だけを送り、使用回数の変更は実行制御へ任せる。
+    lv_obj_add_event_cb(view.snooze_button, config->on_snooze, LV_EVENT_CLICKED,
+                        config->userdata);
+  }
+
   nk_ui_alarm_ringing_set_clock(&view, config->clock_text);
-  nk_ui_alarm_ringing_set_stop_status(&view, config->stop_pending,
-                                      config->stop_failed);
+  set_operation_status(&view, config->stop_pending, config->stop_failed,
+                       config->snooze_pending, config->snooze_failed);
 
   *out_view = view;
   return true;
@@ -154,26 +213,51 @@ void nk_ui_alarm_ringing_reset(void) {
     lv_obj_add_state(s_active_view.stop_button, LV_STATE_DISABLED);
   }
 
+  // 画面に残ったスヌーズボタンから、解除済みの操作先を呼ばせない。
+  if (s_active_view.snooze_button != NULL) {
+    if (s_active_config.on_snooze != NULL)
+      (void)lv_obj_remove_event_cb(s_active_view.snooze_button,
+                                   s_active_config.on_snooze);
+
+    lv_obj_add_state(s_active_view.snooze_button, LV_STATE_DISABLED);
+  }
+
   s_active_config = (nk_ui_alarm_ringing_config){0};
   s_active_view = (nk_ui_alarm_ringing_view){0};
 }
 
-// アラームと停止操作を登録して、共通UIの鳴動画面を開く。
+// 停止操作だけを接続する。既存のPC確認画面からも使用する。
 bool nk_ui_alarm_ringing_open(const nk_alarm *alarm, lv_event_cb_t on_stop,
                               void *userdata) {
+  return nk_ui_alarm_ringing_open_with_snooze(alarm, 5, on_stop, NULL,
+                                              userdata);
+}
+
+// 停止とスヌーズの操作先を登録し、共通UIの鳴動画面を開く。
+bool nk_ui_alarm_ringing_open_with_snooze(const nk_alarm *alarm, int snooze_min,
+                                          lv_event_cb_t on_stop,
+                                          lv_event_cb_t on_snooze,
+                                          void *userdata) {
   if (alarm == NULL || alarm->state != NK_ALARM_RINGING)
+    return false;
+
+  if (on_snooze != NULL && snooze_min != 5 && snooze_min != 10 &&
+      snooze_min != 15)
     return false;
 
   nk_ui_alarm_ringing_reset();
 
-  s_active_config = (nk_ui_alarm_ringing_config){
-      .alarm = alarm, .on_stop = on_stop, .userdata = userdata};
+  s_active_config = (nk_ui_alarm_ringing_config){.alarm = alarm,
+                                                 .on_stop = on_stop,
+                                                 .userdata = userdata,
+                                                 .snooze_min = snooze_min,
+                                                 .on_snooze = on_snooze};
 
   nk_ui_open(NK_UI_ALARM_RINGING);
   return true;
 }
 
-// 停止状態の表示を保存し、画面の再描画後にも引き継ぐ。
+// 停止状態を保存し、画面を作り直した場合も表示を引き継ぐ。
 void nk_ui_alarm_ringing_set_active_stop_status(bool pending, bool failed) {
   if (s_active_config.alarm == NULL)
     return;
@@ -181,7 +265,22 @@ void nk_ui_alarm_ringing_set_active_stop_status(bool pending, bool failed) {
   s_active_config.stop_pending = pending;
   s_active_config.stop_failed = failed;
 
-  nk_ui_alarm_ringing_set_stop_status(&s_active_view, pending, failed);
+  set_operation_status(
+      &s_active_view, s_active_config.stop_pending, s_active_config.stop_failed,
+      s_active_config.snooze_pending, s_active_config.snooze_failed);
+}
+
+// スヌーズの状態を保存し、画面を作り直した場合も表示を引き継ぐ。
+void nk_ui_alarm_ringing_set_active_snooze_status(bool pending, bool failed) {
+  if (s_active_config.alarm == NULL)
+    return;
+
+  s_active_config.snooze_pending = pending;
+  s_active_config.snooze_failed = failed;
+
+  set_operation_status(
+      &s_active_view, s_active_config.stop_pending, s_active_config.stop_failed,
+      s_active_config.snooze_pending, s_active_config.snooze_failed);
 }
 
 // 共通UIから呼ばれ、NT-03の画面を組み立てる。
