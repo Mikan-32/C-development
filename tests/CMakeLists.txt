@@ -289,3 +289,10 @@ target_sources(nk_android_alarm_events_check PRIVATE
 target_include_directories(nk_android_alarm_events_check PRIVATE
     "${PROJECT_SOURCE_DIR}/platform/android/c"
 )
+# 停止・スヌーズ・10分停止と、操作失敗時の状態保持を確認する。
+nk_add_core_test(
+    nk_alarm_control_check
+    unit/alarm_control_check.c
+    alarm.control
+    nk_alarm
+)

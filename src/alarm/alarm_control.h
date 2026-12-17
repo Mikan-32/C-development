@@ -1,0 +1,57 @@
+#ifndef NK_ALARM_CONTROL_H
+#define NK_ALARM_CONTROL_H
+
+#include "alarm_timer.h"
+
+#define NK_ALARM_STOP_RETRY_MS INT64_C(1000)
+
+// 実際の停止・再予約を、呼び出し側から受け取る。
+typedef struct nk_alarm_control_ops {
+    // cancel_snoozeがtrueなら、保留中のスヌーズ予約も取り消す。
+    bool (*stop)(int id, bool cancel_snooze, void *userdata);
+
+    // 次回を予約し、現在の鳴動を止める。必要な処理が完了したらtrue。
+    bool (*snooze)(int id, int64_t at_utc_ms, bool snooze_allowed, void *userdata);
+} nk_alarm_control_ops;
+
+// メンバーは読み取り専用とし、変更は以下の関数へ任せる。
+typedef struct nk_alarm_control {
+    nk_alarm_timer timer;
+    int alarm_id;
+    nk_alarm_control_ops ops;
+    void *userdata;
+    bool stop_failed;
+    bool snooze_failed;
+    int64_t last_checked_ms;
+    int64_t retry_at_ms;
+} nk_alarm_control;
+
+/*
+ * nk_alarm_control control = {0}; で初期化する。
+ * 同じオブジェクトへの操作は直列に呼び、コールバックから再操作しない。
+ * now_msは、同じ基準で増加する経過ミリ秒を使う。
+ * userdataは、アラームが動作している間は有効にしておく。
+ *
+ * opsのtrueは必要な停止・再予約処理が完了したことを表す。
+ * falseの場合、Cのタイマーと使用回数は確定しない。
+ * OS側に途中の変更が残る場合、その回復・再同期はopsの実装側で行う。
+ */
+
+// 到来したアラームの制御を開始する。音を鳴らす処理自体は行わない。
+bool nk_alarm_control_start(nk_alarm_control *control, int id, int max_count, int snooze_min,
+                            int64_t now_ms, const nk_alarm_control_ops *ops, void *userdata);
+
+// 現在の状態・時刻・接続先から、スヌーズを実行できるか確認する。
+bool nk_alarm_control_can_snooze(const nk_alarm_control *control, int64_t now_ms);
+
+// 停止を依頼し、成功した場合だけ停止状態にする。停止済みも成功。
+bool nk_alarm_control_stop(nk_alarm_control *control);
+
+// 次回を予約し、成功した場合だけ回数と期限を更新する。
+bool nk_alarm_control_snooze(nk_alarm_control *control, int64_t utc_now_ms, int64_t now_ms);
+
+// 期限を確認する。返り値は処理の成否、状態変化はout_changedで返す。
+// 自動停止の失敗後でも、手動のstopは待たずに呼び出せる。
+bool nk_alarm_control_update(nk_alarm_control *control, int64_t now_ms, bool *out_changed);
+
+#endif
