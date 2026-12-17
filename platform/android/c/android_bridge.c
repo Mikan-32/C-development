@@ -692,8 +692,8 @@ JNIEXPORT void JNICALL Java_io_github_mikan32_nemunoki_platform_NativeBridge_nat
     (void)bridge_class;
 
     // 手動と自動モードのアラームを、予約IDを保ったままCへ渡す。
-    if (id == NK_AUTOMODE_SCHED_ID_ALARM || kind == 0) {
-        if (kind != 0 || (id != NK_AUTOMODE_SCHED_ID_ALARM && id != NK_ANDROID_USER_ALARM_ID)) {
+    if (nk_android_alarm_runtime_accepts_id((int)id) || kind == 0) {
+        if (kind != 0 || !nk_android_alarm_runtime_accepts_id((int)id)) {
             (void)__android_log_print(ANDROID_LOG_WARN, NK_BRIDGE_TAG,
                                       "Ignored alarm notification: id=%d kind=%d", (int)id,
                                       (int)kind);
@@ -775,7 +775,7 @@ Java_io_github_mikan32_nemunoki_platform_NativeBridge_nativeOnNotificationAction
     (void)timeout_ms;
     // NativeBridge.ACT_SNOOZE=0、ACT_STOP_ALARM=1をCへ渡す。
     if (action == 0 || action == 1) {
-        if (id != NK_ANDROID_USER_ALARM_ID && id != NK_AUTOMODE_SCHED_ID_ALARM) {
+        if (!nk_android_alarm_runtime_accepts_id((int)id)) {
             (void)__android_log_print(ANDROID_LOG_WARN, NK_BRIDGE_TAG,
                                       "Ignored alarm action: action=%d id=%d", (int)action,
                                       (int)id);

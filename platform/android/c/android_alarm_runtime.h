@@ -5,10 +5,21 @@
 #include "alarm_settings.h"
 #include "result.h"
 
+#include <stdint.h>
+
+// 通常の予約を上書きしないよう、スヌーズ専用の予約IDを使う。
+#define NK_ANDROID_USER_SNOOZE_ID 80002
+#define NK_ANDROID_AUTO_SNOOZE_ID 80003
+
 typedef struct nk_android_alarm_snapshot {
     nk_alarm alarm;
     int alarm_id;
     bool stop_failed;
+    bool snooze_failed;
+    bool can_snooze;
+    bool busy;
+    int snooze_min;
+    int64_t next_utc_ms;
 } nk_android_alarm_snapshot;
 
 // メインスレッドから設定をコピーする。鳴動中の設定は途中で変更しない。
@@ -22,5 +33,11 @@ nk_result nk_android_alarm_runtime_stop(int alarm_id);
 
 // 鳴動中の状態をコピーする。鳴動がなければ停止状態を返す。
 void nk_android_alarm_runtime_snapshot(nk_android_alarm_snapshot *out_snapshot);
+
+// スヌーズを登録して処理する。実行結果はsnapshotで確認する。
+nk_result nk_android_alarm_runtime_snooze(int alarm_id);
+
+// 手動・自動モードと、それぞれのスヌーズ用の予約IDかを確認する。
+bool nk_android_alarm_runtime_accepts_id(int alarm_id);
 
 #endif

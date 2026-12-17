@@ -1,6 +1,9 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include "android_alarm_runtime.h"
 
 #include "alarm_control.h"
+#include "alarm_schedule.h"
 #include "android_alarm_events.h"
 #include "android_alarm_schedule.h"
 #include "android_bridge.h"
@@ -9,6 +12,30 @@
 #include <android/log.h>
 #include <pthread.h>
 #include <stddef.h>
+#include <time.h>
+
+// 通常予約と、実際に鳴っている通知・スヌーズ予約の関係を保持する。
+typedef struct alarm_route {
+    int base_id;
+    int snooze_id;
+    int ringing_id;
+    bool known;
+    bool pending;
+    bool cancel_retry;
+    bool operation_failed;
+    int64_t retry_at_ms;
+    int64_t next_utc_ms;
+} alarm_route;
+
+static alarm_route routes[2] = {{.base_id = NK_ANDROID_USER_ALARM_ID,
+                                 .snooze_id = NK_ANDROID_USER_SNOOZE_ID,
+                                 .ringing_id = NK_ANDROID_USER_ALARM_ID},
+                                {.base_id = NK_AUTOMODE_SCHED_ID_ALARM,
+                                 .snooze_id = NK_ANDROID_AUTO_SNOOZE_ID,
+                                 .ringing_id = NK_AUTOMODE_SCHED_ID_ALARM}};
+
+// runtime_mutexで保護し、処理中の経過時刻として使用する。
+static int64_t processing_ms;
 
 // 手動アラームと自動モードのアラームを別々に保持する。
 static nk_alarm_control controls[2];
@@ -29,26 +56,99 @@ static bool check_result(nk_result result, const char *operation, int id) {
     return false;
 }
 
-// 対象の予約IDから、対応するアラーム制御を選ぶ。
-static nk_alarm_control *find_control(int id) {
-    if (id == NK_ANDROID_USER_ALARM_ID)
-        return &controls[0];
+// 通常とスヌーズの予約IDを、同じ制御番号へ対応付ける。
+static int route_index(int id) {
+    for (int i = 0; i < 2; ++i)
+        if (id == routes[i].base_id || id == routes[i].snooze_id)
+            return i;
 
-    if (id == NK_AUTOMODE_SCHED_ID_ALARM)
-        return &controls[1];
-
-    return NULL;
+    return -1;
 }
 
-// 予約取り消しが必要な場合は先に取り消し、続いて鳴動停止を依頼する。
-static bool stop_ringing(int id, bool cancel_snooze, void *userdata) {
-    (void)userdata;
+// 対象の予約IDから、対応するアラーム制御を選ぶ。
+static nk_alarm_control *find_control(int id) {
+    int index = route_index(id);
+    return index < 0 ? NULL : &controls[index];
+}
 
-    if (cancel_snooze &&
-        !check_result(nk_android_bridge_alarm_cancel(id), "Cancel snooze failed", id))
+// このC実装が扱うアラームの予約IDかを確認する。
+bool nk_android_alarm_runtime_accepts_id(int alarm_id) {
+    return route_index(alarm_id) >= 0;
+}
+
+// 日時をUTCミリ秒で取得する。待ち時間の判定には経過時間を使用する。
+static bool read_utc_ms(int64_t *out_ms) {
+    struct timespec now;
+
+    if (clock_gettime(CLOCK_REALTIME, &now) != 0 || now.tv_sec < 0 || now.tv_nsec < 0 ||
+        now.tv_nsec >= 1000000000L || (uint64_t)now.tv_sec > (uint64_t)((INT64_MAX - 999) / 1000))
         return false;
 
-    return check_result(nk_android_bridge_alarm_ringing_stop(id), "Stop ringing failed", id);
+    *out_ms = (int64_t)now.tv_sec * INT64_C(1000) + now.tv_nsec / INT64_C(1000000);
+    return true;
+}
+
+// スヌーズ専用の予約だけを取り消す。失敗した場合は1秒後に再試行する。
+static bool cancel_snooze(alarm_route *route) {
+    if (!check_result(nk_android_bridge_alarm_cancel(route->snooze_id), "Cancel snooze failed",
+                      route->snooze_id)) {
+        route->cancel_retry = true;
+        route->retry_at_ms = processing_ms > INT64_MAX - NK_ALARM_STOP_RETRY_MS
+                                 ? INT64_MAX
+                                 : processing_ms + NK_ALARM_STOP_RETRY_MS;
+        return false;
+    }
+
+    route->pending = false;
+    route->cancel_retry = false;
+    route->retry_at_ms = 0;
+    route->next_utc_ms = 0;
+    return true;
+}
+
+// スヌーズ予約を取り消してから、実際に鳴っている通知の停止を依頼する。
+static bool stop_ringing(int id, bool cancel_wait, void *userdata) {
+    (void)id;
+    alarm_route *route = userdata;
+
+    if ((cancel_wait || route->pending || route->cancel_retry) && !cancel_snooze(route))
+        return false;
+
+    bool stopped = check_result(nk_android_bridge_alarm_ringing_stop(route->ringing_id),
+                                "Stop ringing failed", route->ringing_id);
+
+    if (stopped)
+        route->operation_failed = false;
+
+    return stopped;
+}
+
+// 専用IDで次回を予約し、現在の鳴動停止まで依頼できた場合だけ成功を返す。
+static bool reserve_snooze(int id, int64_t at_utc_ms, bool snooze_allowed, void *userdata) {
+    (void)id;
+    alarm_route *route = userdata;
+
+    if (route->cancel_retry)
+        return false;
+
+    if (!check_result(nk_android_bridge_alarm_schedule(route->snooze_id, at_utc_ms, snooze_allowed,
+                                                       "ねむのき", "起きる時刻です"),
+                      "Schedule snooze failed", route->snooze_id)) {
+        // 予約APIの失敗時にも保存済み予約が残る場合があるため、取り消す。
+        (void)cancel_snooze(route);
+        return false;
+    }
+
+    route->pending = true;
+    route->next_utc_ms = at_utc_ms;
+
+    if (!check_result(nk_android_bridge_alarm_ringing_stop(route->ringing_id),
+                      "Stop before snooze failed", route->ringing_id)) {
+        (void)cancel_snooze(route);
+        return false;
+    }
+
+    return true;
 }
 
 // UIから渡された設定を保存し、次の鳴動開始時に使用する。
@@ -62,47 +162,122 @@ void nk_android_alarm_runtime_configure(const nk_alarm_settings *settings) {
     (void)pthread_mutex_unlock(&runtime_mutex);
 }
 
-// 受信した操作を制御へ渡す。呼び出し元がmutexを取得してから使用する。
-static void handle_event(const nk_alarm_event *event) {
-    nk_alarm_control *control = find_control(event->alarm_id);
+// 鳴動を開始する。再鳴動ではstartを呼ばず、使用回数と期限を引き継ぐ。
+static void handle_ring(int index, const nk_alarm_event *event) {
+    nk_alarm_control *control = &controls[index];
+    alarm_route *route = &routes[index];
+    bool is_snooze = event->alarm_id == route->snooze_id;
 
-    if (control == NULL)
+    if (is_snooze && route->pending) {
+        if (route->cancel_retry) {
+            (void)check_result(nk_android_bridge_alarm_ringing_stop(event->alarm_id),
+                               "Stop cancelled snooze failed", event->alarm_id);
+            (void)cancel_snooze(route);
+            return;
+        }
+
+        route->ringing_id = event->alarm_id;
+
+        // 日時変更などで早く届いた場合は、残りの経過時間で予約し直す。
+        if (control->timer.alarm.state == NK_ALARM_SNOOZED &&
+            processing_ms < control->timer.deadline_ms) {
+            int64_t utc_ms;
+            int64_t next_ms;
+
+            route->operation_failed =
+                !read_utc_ms(&utc_ms) ||
+                !nk_alarm_schedule_time(utc_ms, processing_ms, control->timer.deadline_ms,
+                                        &next_ms) ||
+                !reserve_snooze(route->base_id, next_ms,
+                                nk_alarm_can_snooze(control->timer.alarm.used_count,
+                                                    control->timer.alarm.max_count),
+                                route);
+            return;
+        }
+
+        route->pending = false;
+        route->next_utc_ms = 0;
+
+        bool changed = false;
+        (void)nk_alarm_control_update(control, processing_ms, &changed);
+        return;
+    }
+
+    if (control->timer.alarm.state != NK_ALARM_STOPPED) {
+        if (event->alarm_id != route->ringing_id || control->timer.alarm.state == NK_ALARM_SNOOZED)
+            (void)check_result(nk_android_bridge_alarm_ringing_stop(event->alarm_id),
+                               "Stop unexpected ring failed", event->alarm_id);
+
+        return;
+    }
+
+    // 同じプロセスで終了済みのスヌーズが遅れて届いても、開始し直さない。
+    if (is_snooze && route->known) {
+        (void)check_result(nk_android_bridge_alarm_ringing_stop(event->alarm_id),
+                           "Stop expired snooze failed", event->alarm_id);
+        return;
+    }
+
+    const nk_alarm_control_ops ops = {.stop = stop_ringing, .snooze = reserve_snooze};
+
+    // プロセス再作成後に回数が不明な再鳴動は、停止操作だけを許可する。
+    int maximum = settings_ready && !is_snooze ? next_settings.max_count : 0;
+    int minutes = settings_ready ? next_settings.snooze_min : 5;
+
+    if (nk_alarm_control_start(control, route->base_id, maximum, minutes, event->elapsed_ms, &ops,
+                               route)) {
+        route->known = true;
+        route->ringing_id = event->alarm_id;
+        route->operation_failed = false;
+    } else {
+        (void)__android_log_print(ANDROID_LOG_ERROR, "NkAlarm", "Start control failed: id=%d",
+                                  event->alarm_id);
+        (void)check_result(nk_android_bridge_alarm_ringing_stop(event->alarm_id),
+                           "Stop stale ring failed", event->alarm_id);
+    }
+}
+
+// 通知と画面からの操作を、同じ制御へ渡す。
+static void handle_event(const nk_alarm_event *event) {
+    int index = route_index(event->alarm_id);
+
+    if (index < 0)
         return;
 
-    if (event->kind == NK_ALARM_EVENT_RING) {
-        // 通知が重複しても、使用回数や10分の期限を初期化し直さない。
-        if (control->timer.alarm.state != NK_ALARM_STOPPED)
-            return;
+    nk_alarm_control *control = &controls[index];
+    alarm_route *route = &routes[index];
 
-        const nk_alarm_control_ops ops = {.stop = stop_ringing};
+    if (event->elapsed_ms > processing_ms)
+        processing_ms = event->elapsed_ms;
 
-        // 保存設定をまだ受け取っていない場合は、停止操作だけを扱う。
-        int max_count = settings_ready ? next_settings.max_count : 0;
-        int snooze_min = settings_ready ? next_settings.snooze_min : 5;
+    if (event->kind == NK_ALARM_EVENT_RING)
+        handle_ring(index, event);
 
-        if (!nk_alarm_control_start(control, event->alarm_id, max_count, snooze_min,
-                                    event->elapsed_ms, &ops, NULL))
-            (void)__android_log_print(ANDROID_LOG_ERROR, "NkAlarm", "Start control failed: id=%d",
-                                      event->alarm_id);
-
-    } else if (event->kind == NK_ALARM_EVENT_STOP) {
+    else if (event->kind == NK_ALARM_EVENT_STOP) {
         if (control->timer.alarm.state == NK_ALARM_STOPPED) {
-            // プロセス再作成などで状態がなくても、通知からの停止依頼は実行する。
-            (void)stop_ringing(event->alarm_id, false, NULL);
+            if (route->pending || route->cancel_retry)
+                (void)cancel_snooze(route);
+
+            (void)check_result(nk_android_bridge_alarm_ringing_stop(event->alarm_id),
+                               "Stop notification failed", event->alarm_id);
         } else
             (void)nk_alarm_control_stop(control);
 
-    } else if (event->kind == NK_ALARM_EVENT_SNOOZE)
-        (void)__android_log_print(ANDROID_LOG_WARN, "NkAlarm", "Snooze is not connected yet: id=%d",
-                                  event->alarm_id);
+    } else if (event->kind == NK_ALARM_EVENT_SNOOZE) {
+        int64_t utc_ms;
+        route->operation_failed = false;
+
+        if (route->cancel_retry || !read_utc_ms(&utc_ms) ||
+            !nk_alarm_control_snooze(control, utc_ms, processing_ms))
+            route->operation_failed = true;
+    }
 }
 
-// 受信箱を取り出してから期限を確認し、操作と期限の変更を直列に実行する。
+// 受信箱・取り消しの再試行・期限確認を直列に処理する。
 nk_result nk_android_alarm_runtime_process(void) {
     (void)pthread_mutex_lock(&runtime_mutex);
 
-    int64_t now_ms = 0;
-    nk_result result = nk_android_bridge_alarm_elapsed_ms(&now_ms);
+    nk_result result = nk_android_bridge_alarm_elapsed_ms(&processing_ms);
 
     if (result == NK_OK) {
         nk_alarm_event event;
@@ -115,12 +290,14 @@ nk_result nk_android_alarm_runtime_process(void) {
         }
 
         for (unsigned int i = 0; i < 2; ++i) {
-            // 未開始の制御の時刻を進め、遅れて届いた鳴動通知を拒否しないようにする。
+            if (routes[i].cancel_retry && processing_ms >= routes[i].retry_at_ms)
+                (void)cancel_snooze(&routes[i]);
+
             if (controls[i].timer.alarm.state == NK_ALARM_STOPPED)
                 continue;
 
             bool changed = false;
-            (void)nk_alarm_control_update(&controls[i], now_ms, &changed);
+            (void)nk_alarm_control_update(&controls[i], processing_ms, &changed);
         }
     }
 
@@ -145,7 +322,24 @@ nk_result nk_android_alarm_runtime_stop(int alarm_id) {
     return nk_android_alarm_runtime_process();
 }
 
-// JNI側の制御を直接参照させず、UI用の独立したコピーを渡す。
+// 画面からのスヌーズも、通知ボタンと同じ受信箱へ登録する。
+nk_result nk_android_alarm_runtime_snooze(int alarm_id) {
+    if (find_control(alarm_id) == NULL)
+        return NK_ERROR_ARGUMENT;
+
+    int64_t now_ms;
+    nk_result result = nk_android_bridge_alarm_elapsed_ms(&now_ms);
+
+    if (result != NK_OK)
+        return result;
+
+    if (!nk_android_alarm_events_on_action(0, alarm_id, now_ms))
+        return NK_ERROR_IO;
+
+    return nk_android_alarm_runtime_process();
+}
+
+// UI用の状態をコピーし、通常予約を保護すべきかとスヌーズ可否も返す。
 void nk_android_alarm_runtime_snapshot(nk_android_alarm_snapshot *out_snapshot) {
     if (out_snapshot == NULL)
         return;
@@ -154,15 +348,36 @@ void nk_android_alarm_runtime_snapshot(nk_android_alarm_snapshot *out_snapshot) 
 
     (void)pthread_mutex_lock(&runtime_mutex);
 
-    for (unsigned int i = 0; i < 2; ++i) {
-        const nk_alarm_control *control = &controls[i];
+    int selected = -1;
 
-        if (control->timer.alarm.state == NK_ALARM_RINGING) {
-            snapshot.alarm = control->timer.alarm;
-            snapshot.alarm_id = control->alarm_id;
-            snapshot.stop_failed = control->stop_failed;
-            break;
-        }
+    for (int i = 0; i < 2; ++i) {
+        nk_alarm_state state = controls[i].timer.alarm.state;
+
+        snapshot.busy = snapshot.busy || state != NK_ALARM_STOPPED || routes[i].cancel_retry;
+
+        if (state == NK_ALARM_RINGING &&
+            (selected < 0 || controls[selected].timer.alarm.state != NK_ALARM_RINGING))
+            selected = i;
+
+        else if (state == NK_ALARM_SNOOZED && selected < 0)
+            selected = i;
+    }
+
+    if (selected >= 0) {
+        const nk_alarm_control *control = &controls[selected];
+        const alarm_route *route = &routes[selected];
+        int64_t now_ms;
+
+        snapshot.alarm = control->timer.alarm;
+        snapshot.alarm_id = control->alarm_id;
+        snapshot.stop_failed = control->stop_failed;
+        snapshot.snooze_failed = control->snooze_failed || route->operation_failed;
+        snapshot.snooze_min = control->timer.snooze_min;
+        snapshot.next_utc_ms = route->next_utc_ms;
+
+        snapshot.can_snooze = !route->cancel_retry &&
+                              nk_android_bridge_alarm_elapsed_ms(&now_ms) == NK_OK &&
+                              nk_alarm_control_can_snooze(control, now_ms);
     }
 
     (void)pthread_mutex_unlock(&runtime_mutex);
