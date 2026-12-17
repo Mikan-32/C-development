@@ -188,6 +188,7 @@ if(ANDROID)
         platform/android/c/android_lvgl.c
         platform/android/c/android_alarm_schedule.c
         platform/android/c/android_alarm_events.c
+        platform/android/c/android_alarm_runtime.c
         platform/android/c/android_bridge.c
         platform/android/c/android_consent.c
         platform/android/c/android_night.c

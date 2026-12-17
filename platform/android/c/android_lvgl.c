@@ -6,6 +6,7 @@
 #include "nk_widgets.h"
 #include "ui.h"
 #include "ui_alarm.h"
+#include "ui_alarm_ringing.h"
 
 #include <limits.h>
 #include <math.h>
@@ -51,6 +52,9 @@ static bool same_alarm_settings(const nk_alarm_settings *a, const nk_alarm_setti
 
 /* 起動・設定変更・画面復帰で予約を更新し、保存とは別の結果として表示する。 */
 static void update_alarm_schedule(nk_android_lvgl *ui) {
+    // 鳴動中の画面復帰では、通常の予約更新を行わない。
+    if (nk_ui_alarm_ringing_is_active())
+        return;
     nk_alarm_settings settings = nk_ui_alarm_get_settings();
     if (ui->alarm_checked && !ui->alarm_refresh && same_alarm_settings(&settings, &ui->alarm_seen))
         return;

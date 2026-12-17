@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "android_accel.h"
+#include "android_alarm_runtime.h"
 #include "android_bridge.h"
 #include "android_consent.h"
 #include "android_lvgl.h"
@@ -14,6 +15,8 @@
 #include "nk_db.h"
 #include "nk_ui_store.h"
 #include "ui.h"
+#include "ui_alarm.h"
+#include "ui_alarm_ringing.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -24,6 +27,82 @@
 
 static nk_data_recovery_report startup_recovery;
 static const SDL_FRect application_return_button = {20.0f, 8.0f, 320.0f, 24.0f};
+
+// 鳴動画面には、JNI側の状態からコピーした値だけを渡す。
+static nk_alarm displayed_alarm;
+static int displayed_alarm_id;
+static bool alarm_screen_open;
+static bool alarm_request_failed;
+
+// 停止操作をCの実行制御へ渡す。画面の切り替えはメインループに任せる。
+static void alarm_stop_clicked(lv_event_t *event) {
+    (void)event;
+
+    alarm_request_failed = false;
+    nk_ui_alarm_ringing_set_active_stop_status(true, false);
+
+    nk_result result = nk_android_alarm_runtime_stop(displayed_alarm_id);
+
+    if (result != NK_OK) {
+        alarm_request_failed = true;
+        nk_ui_alarm_ringing_set_active_stop_status(false, true);
+    }
+}
+
+// C側の状態を共有UIへ反映する。この関数はメインスレッドだけで呼ぶ。
+static nk_result sync_alarm_screen(nk_android_lvgl *application_ui, bool *show_application) {
+    nk_android_alarm_snapshot snapshot;
+    nk_android_alarm_runtime_snapshot(&snapshot);
+
+    if (snapshot.alarm.state == NK_ALARM_RINGING) {
+        bool open_screen = !alarm_screen_open || displayed_alarm_id != snapshot.alarm_id ||
+                           nk_ui_current() != NK_UI_ALARM_RINGING;
+
+        displayed_alarm = snapshot.alarm;
+        displayed_alarm_id = snapshot.alarm_id;
+
+        if (open_screen) {
+            alarm_request_failed = false;
+
+            if (!nk_ui_alarm_ringing_open(&displayed_alarm, alarm_stop_clicked, NULL))
+                return NK_ERROR_IO;
+
+            alarm_screen_open = true;
+        }
+
+        nk_ui_alarm_ringing_set_active_stop_status(false,
+                                                   snapshot.stop_failed || alarm_request_failed);
+
+        if (!*show_application) {
+            nk_result result = nk_android_lvgl_activate(application_ui);
+
+            if (result != NK_OK)
+                return result;
+
+            *show_application = true;
+        }
+
+        return NK_OK;
+    }
+
+    if (alarm_screen_open) {
+        displayed_alarm = snapshot.alarm;
+        nk_ui_alarm_ringing_reset();
+
+        alarm_screen_open = false;
+        alarm_request_failed = false;
+        nk_ui_open(NK_UI_HOME);
+
+        nk_result result = nk_android_lvgl_activate(application_ui);
+
+        if (result != NK_OK)
+            return result;
+
+        *show_application = true;
+    }
+
+    return NK_OK;
+}
 
 /* 確認画面の戻るボタンが押されたか、同じ論理座標へ変換して調べる。 */
 static bool application_return_clicked(SDL_Renderer *renderer, const SDL_Event *input) {
@@ -318,6 +397,17 @@ int main(int argc, char *argv[]) {
 
     bool drawing_enabled = true;
     while (running) {
+        // UIの設定はメインスレッドで読み、Cの実行制御へコピーする。
+        if (application_ui != NULL) {
+            nk_alarm_settings settings = nk_ui_alarm_get_settings();
+            nk_android_alarm_runtime_configure(&settings);
+        }
+
+        // 描画の有無にかかわらず、受信済み通知と期限を確認する。
+        nk_result alarm_update = nk_android_alarm_runtime_process();
+
+        if (alarm_update != NK_OK)
+            SDL_Log("Alarm update failed: %d", (int)alarm_update);
         nk_result analysis_update = nk_android_night_ui_update();
         if (analysis_update != NK_OK) {
             (void)__android_log_print(ANDROID_LOG_ERROR, NK_LOG_TAG, "Analysis update failed: %d",
@@ -340,6 +430,9 @@ int main(int argc, char *argv[]) {
                         running = false;
                     }
                 } else if (show_application) {
+                    // 鳴動中は、戻るキーだけで画面を閉じない。
+                    if (nk_ui_alarm_ringing_is_active())
+                        continue;
                     /* 計測中は、戻るキーだけで計測を終了させない。 */
                     if (!nk_ui_back() && !nk_android_accel_is_active())
                         running = false;
@@ -400,6 +493,13 @@ int main(int argc, char *argv[]) {
         if (!running) {
             break;
         }
+        // 描画できるときにだけ、LVGLの画面や部品を操作する。
+        if (drawing_enabled && application_ui != NULL) {
+            nk_result alarm_ui_result = sync_alarm_screen(application_ui, &show_application);
+
+            if (alarm_ui_result != NK_OK)
+                SDL_Log("Alarm UI update failed: %d", (int)alarm_ui_result);
+        }
         if (!drawing_enabled) {
             SDL_Delay(100);
             continue;
@@ -410,7 +510,8 @@ int main(int argc, char *argv[]) {
                 exit_code = 1;
                 break;
             }
-            if (nk_android_lvgl_take_check_request(application_ui)) {
+            if (nk_android_lvgl_take_check_request(application_ui) &&
+                !nk_ui_alarm_ringing_is_active()) {
                 nk_android_lvgl_reset_input(application_ui);
                 if (!SDL_SetRenderLogicalPresentation(renderer, 360, 640,
                                                       SDL_LOGICAL_PRESENTATION_LETTERBOX)) {
@@ -447,6 +548,9 @@ cleanup:
         exit_code = 1;
     }
     nk_android_lvgl_destroy(application_ui);
+    // UIだけの状態を解除する。受信箱やアラーム制御は初期化し直さない。
+    alarm_screen_open = false;
+    alarm_request_failed = false;
     if (renderer != NULL) {
         SDL_DestroyRenderer(renderer);
     }

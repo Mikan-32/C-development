@@ -3,6 +3,7 @@
 #include "alarm_timer.h"
 #include "android_accel.h"
 #include "android_alarm_events.h"
+#include "android_alarm_runtime.h"
 #include "android_alarm_schedule.h"
 #include "automode.h"
 #include "curtain.h"
@@ -707,6 +708,9 @@ JNIEXPORT void JNICALL Java_io_github_mikan32_nemunoki_platform_NativeBridge_nat
             (void)__android_log_print(ANDROID_LOG_ERROR, NK_BRIDGE_TAG,
                                       "Failed to queue alarm: id=%d", (int)id);
 
+        // 画面が開いていなくても、届いた鳴動通知をC側で処理する。
+        (void)nk_android_alarm_runtime_process();
+
         // 自動モードの処理は、そのアラームIDの場合だけ呼ぶ。
         if (id == NK_AUTOMODE_SCHED_ID_ALARM) {
             ensure_android_automode_ready();
@@ -786,6 +790,9 @@ Java_io_github_mikan32_nemunoki_platform_NativeBridge_nativeOnNotificationAction
             (void)__android_log_print(ANDROID_LOG_ERROR, NK_BRIDGE_TAG,
                                       "Failed to queue alarm action: action=%d id=%d", (int)action,
                                       (int)id);
+
+        // 通知ボタンの操作は、JNIの呼び出し中に処理する。
+        (void)nk_android_alarm_runtime_process();
 
         return;
     }
