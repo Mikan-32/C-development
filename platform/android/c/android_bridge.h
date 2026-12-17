@@ -87,4 +87,10 @@ nk_result nk_android_bridge_cancel_curtain(int schedule_id);
 // 自動モードからAndroid機能を使うための接続処理を初期化する。
 void nk_android_bridge_init_automode(void);
 
+// スリープ時間を含む経過ミリ秒を取得する。成功時だけ出力を書き換える。
+nk_result nk_android_bridge_alarm_elapsed_ms(int64_t *out_ms);
+
+// 既存のKotlin関数へ鳴動停止を依頼する。NK_OKはJNI呼び出しの完了を表す。
+nk_result nk_android_bridge_alarm_ringing_stop(int id);
+
 #endif

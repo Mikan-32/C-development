@@ -2,6 +2,8 @@
 
 #include "alarm_timer.h"
 #include "android_accel.h"
+#include "android_alarm_events.h"
+#include "android_alarm_schedule.h"
 #include "automode.h"
 #include "curtain.h"
 
@@ -29,6 +31,7 @@ typedef struct nk_android_bridge_cache {
     jmethodID alarm_schedule;
     jmethodID alarm_cancel;
     jmethodID alarm_clock;
+    jmethodID alarm_ringing_stop;
 } nk_android_bridge_cache;
 
 static nk_android_bridge_cache bridge;
@@ -197,6 +200,13 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 
     if (bridge.alarm_cancel == NULL)
         goto failed;
+
+    // 既存の鳴動停止関数を取得する。未接続でもアプリの起動は継続する。
+    bridge.alarm_ringing_stop =
+        (*env)->GetStaticMethodID(env, bridge.bridge_class, "alarmRingingStop", "(I)V");
+
+    if (bridge.alarm_ringing_stop == NULL)
+        (void)clear_exception(env, "optional alarmRingingStop");
 
     // 日時変換が未接続でも、計測や画面の起動は継続できるようにする。
     bridge.alarm_clock =
@@ -680,12 +690,33 @@ JNIEXPORT void JNICALL Java_io_github_mikan32_nemunoki_platform_NativeBridge_nat
     (void)env;
     (void)bridge_class;
 
-    /* 自動モードのアラーム到来（id=201 または kind=SCHED_ALARM(0)） */
+    // 手動と自動モードのアラームを、予約IDを保ったままCへ渡す。
     if (id == NK_AUTOMODE_SCHED_ID_ALARM || kind == 0) {
-        ensure_android_automode_ready();
-        nk_result rc = nk_automode_on_scheduled_alarm();
-        (void)__android_log_print(rc == NK_OK ? ANDROID_LOG_INFO : ANDROID_LOG_WARN, NK_BRIDGE_TAG,
-                                  "Scheduled automode alarm (id=%d) result=%d", (int)id, (int)rc);
+        if (kind != 0 || (id != NK_AUTOMODE_SCHED_ID_ALARM && id != NK_ANDROID_USER_ALARM_ID)) {
+            (void)__android_log_print(ANDROID_LOG_WARN, NK_BRIDGE_TAG,
+                                      "Ignored alarm notification: id=%d kind=%d", (int)id,
+                                      (int)kind);
+            return;
+        }
+
+        int64_t elapsed_ms = 0;
+        nk_result clock_result = nk_android_bridge_alarm_elapsed_ms(&elapsed_ms);
+
+        if (clock_result != NK_OK ||
+            !nk_android_alarm_events_on_scheduled((int)id, (int)kind, elapsed_ms))
+            (void)__android_log_print(ANDROID_LOG_ERROR, NK_BRIDGE_TAG,
+                                      "Failed to queue alarm: id=%d", (int)id);
+
+        // 自動モードの処理は、そのアラームIDの場合だけ呼ぶ。
+        if (id == NK_AUTOMODE_SCHED_ID_ALARM) {
+            ensure_android_automode_ready();
+            nk_result rc = nk_automode_on_scheduled_alarm();
+
+            (void)__android_log_print(rc == NK_OK ? ANDROID_LOG_INFO : ANDROID_LOG_WARN,
+                                      NK_BRIDGE_TAG, "Scheduled automode alarm (id=%d) result=%d",
+                                      (int)id, (int)rc);
+        }
+
         return;
     }
 
@@ -738,6 +769,26 @@ Java_io_github_mikan32_nemunoki_platform_NativeBridge_nativeOnNotificationAction
     (void)env;
     (void)bridge_class;
     (void)timeout_ms;
+    // NativeBridge.ACT_SNOOZE=0、ACT_STOP_ALARM=1をCへ渡す。
+    if (action == 0 || action == 1) {
+        if (id != NK_ANDROID_USER_ALARM_ID && id != NK_AUTOMODE_SCHED_ID_ALARM) {
+            (void)__android_log_print(ANDROID_LOG_WARN, NK_BRIDGE_TAG,
+                                      "Ignored alarm action: action=%d id=%d", (int)action,
+                                      (int)id);
+            return;
+        }
+
+        int64_t elapsed_ms = 0;
+        nk_result clock_result = nk_android_bridge_alarm_elapsed_ms(&elapsed_ms);
+
+        if (clock_result != NK_OK ||
+            !nk_android_alarm_events_on_action((int)action, (int)id, elapsed_ms))
+            (void)__android_log_print(ANDROID_LOG_ERROR, NK_BRIDGE_TAG,
+                                      "Failed to queue alarm action: action=%d id=%d", (int)action,
+                                      (int)id);
+
+        return;
+    }
     // 通知の計測停止操作を、共通の操作番号で判定する。
     if (action == NK_AUTOMODE_ACT_STOP_TRACKING) {
         nk_result result = nk_android_bridge_night_stop();
@@ -754,4 +805,41 @@ Java_io_github_mikan32_nemunoki_platform_NativeBridge_nativeOnNotificationAction
         (void)__android_log_print(ANDROID_LOG_INFO, NK_BRIDGE_TAG,
                                   "Notification action not implemented here: %d", (int)action);
     }
+}
+
+// Androidの起動からの経過時間を取得する。端末のスリープ時間も含める。
+nk_result nk_android_bridge_alarm_elapsed_ms(int64_t *out_ms) {
+    if (out_ms == NULL)
+        return NK_ERROR_ARGUMENT;
+
+    struct timespec now;
+
+    if (clock_gettime(CLOCK_BOOTTIME, &now) != 0)
+        return NK_ERROR_IO;
+
+    if (now.tv_sec < 0 || now.tv_nsec < 0 || now.tv_nsec >= 1000000000L ||
+        (uint64_t)now.tv_sec > (uint64_t)((INT64_MAX - 999) / 1000))
+        return NK_ERROR_IO;
+
+    *out_ms = (int64_t)now.tv_sec * INT64_C(1000) + (int64_t)now.tv_nsec / INT64_C(1000000);
+
+    return NK_OK;
+}
+
+// 既存のKotlin関数へ鳴動停止を依頼する。NK_OKはJNI呼び出しの完了を表す。
+nk_result nk_android_bridge_alarm_ringing_stop(int id) {
+    if (id < 1 || id > 99999)
+        return NK_ERROR_ARGUMENT;
+
+    if (bridge.alarm_ringing_stop == NULL)
+        return NK_ERROR_NOT_RUNNING;
+
+    JNIEnv *env = current_env();
+
+    if (env == NULL)
+        return NK_ERROR_IO;
+
+    (*env)->CallStaticVoidMethod(env, bridge.bridge_class, bridge.alarm_ringing_stop, (jint)id);
+
+    return clear_exception(env, "alarmRingingStop") ? NK_ERROR_IO : NK_OK;
 }

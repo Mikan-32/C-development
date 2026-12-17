@@ -273,3 +273,19 @@ if(TARGET SDL3::SDL3)
     )
     set_tests_properties(alarm.events PROPERTIES TIMEOUT 15)
 endif()
+
+# Androidの通知番号を、Cのアラーム通知へ正しく変換できるか確認する。
+nk_add_core_test(
+    nk_android_alarm_events_check
+    unit/android_alarm_events_check.c
+    platform.android_alarm_events
+    nk_alarm
+)
+
+target_sources(nk_android_alarm_events_check PRIVATE
+    "${PROJECT_SOURCE_DIR}/platform/android/c/android_alarm_events.c"
+)
+
+target_include_directories(nk_android_alarm_events_check PRIVATE
+    "${PROJECT_SOURCE_DIR}/platform/android/c"
+)
