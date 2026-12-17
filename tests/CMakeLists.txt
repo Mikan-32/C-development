@@ -261,3 +261,15 @@ if(NK_BUILD_PC_UI)
         COMMAND nk_ui_alarm_ringing_check
     )
 endif()
+
+# アラーム通知の順序・満杯時の扱い・複数スレッドからの登録を確認する。
+if(TARGET SDL3::SDL3)
+    nk_add_core_test(
+        nk_alarm_events_check
+        unit/alarm_events_check.c
+        alarm.events
+        nk_alarm
+        SDL3::SDL3
+    )
+    set_tests_properties(alarm.events PROPERTIES TIMEOUT 15)
+endif()
