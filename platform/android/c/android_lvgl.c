@@ -37,6 +37,7 @@ struct nk_android_lvgl {
     bool ui_ready;
     bool alarm_checked;
     bool alarm_refresh;
+    bool alarm_schedule_paused;
     nk_alarm_settings alarm_seen;
 };
 
@@ -52,8 +53,8 @@ static bool same_alarm_settings(const nk_alarm_settings *a, const nk_alarm_setti
 
 /* 起動・設定変更・画面復帰で予約を更新し、保存とは別の結果として表示する。 */
 static void update_alarm_schedule(nk_android_lvgl *ui) {
-    // 鳴動中の画面復帰では、通常の予約更新を行わない。
-    if (nk_ui_alarm_ringing_is_active())
+    // 鳴動中・スヌーズ待ち・予約の取り消し処理中は通常予約を更新しない。
+    if (ui->alarm_schedule_paused || nk_ui_alarm_ringing_is_active())
         return;
     nk_alarm_settings settings = nk_ui_alarm_get_settings();
     if (ui->alarm_checked && !ui->alarm_refresh && same_alarm_settings(&settings, &ui->alarm_seen))
@@ -316,4 +317,15 @@ void nk_android_lvgl_destroy(nk_android_lvgl *ui) {
     if (s_active == ui)
         s_active = NULL;
     SDL_free(ui);
+}
+
+// 通常予約の更新を一時停止し、解除時には改めて更新を要求する。
+void nk_android_lvgl_pause_alarm_schedule(nk_android_lvgl *ui, bool paused) {
+    if (ui == NULL || ui->alarm_schedule_paused == paused)
+        return;
+
+    ui->alarm_schedule_paused = paused;
+
+    if (!paused)
+        ui->alarm_refresh = true;
 }

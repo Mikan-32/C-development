@@ -39,4 +39,7 @@ bool nk_android_lvgl_take_check_request(nk_android_lvgl *ui);
 /* UIと所有する描画資源を解放する。借りたDBとrendererは解放しない。NULLも可。 */
 void nk_android_lvgl_destroy(nk_android_lvgl *ui);
 
+// アラーム処理中は通常予約の更新を止め、解除後に保存済み設定で更新する。
+void nk_android_lvgl_pause_alarm_schedule(nk_android_lvgl *ui, bool paused);
+
 #endif

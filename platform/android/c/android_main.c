@@ -22,6 +22,8 @@
 #include <SDL3/SDL_main.h>
 #include <android/log.h>
 #include <jni.h>
+#include <stdio.h>
+#include <time.h>
 
 #define NK_LOG_TAG "NkAndroid"
 
@@ -34,11 +36,22 @@ static int displayed_alarm_id;
 static bool alarm_screen_open;
 static bool alarm_request_failed;
 
-// 停止操作をCの実行制御へ渡す。画面の切り替えはメインループに任せる。
+static bool snooze_request_failed;
+static bool displayed_can_snooze;
+static bool displayed_snooze_failed;
+static int64_t displayed_next_utc_ms;
+
+// 案内の文字列は、画面へ渡した後も有効な領域に保持する。
+static char snooze_wait_text[160];
+
+// 停止操作をCへ渡す。画面の切り替えはメインループに任せる。
 static void alarm_stop_clicked(lv_event_t *event) {
     (void)event;
 
     alarm_request_failed = false;
+    snooze_request_failed = false;
+
+    nk_ui_alarm_ringing_set_active_snooze_status(false, false);
     nk_ui_alarm_ringing_set_active_stop_status(true, false);
 
     nk_result result = nk_android_alarm_runtime_stop(displayed_alarm_id);
@@ -49,13 +62,59 @@ static void alarm_stop_clicked(lv_event_t *event) {
     }
 }
 
+// スヌーズ操作をCへ渡す。回数の変更と再予約は実行制御へ任せる。
+static void alarm_snooze_clicked(lv_event_t *event) {
+    (void)event;
+
+    alarm_request_failed = false;
+    snooze_request_failed = false;
+
+    nk_ui_alarm_ringing_set_active_stop_status(false, false);
+    nk_ui_alarm_ringing_set_active_snooze_status(true, false);
+
+    nk_result result = nk_android_alarm_runtime_snooze(displayed_alarm_id);
+
+    if (result != NK_OK) {
+        snooze_request_failed = true;
+        nk_ui_alarm_ringing_set_active_snooze_status(false, true);
+    }
+}
+
+// 予約したUTC時刻を端末の時刻へ変換し、待機中の案内を作る。
+static void show_snooze_wait_notice(const nk_android_alarm_snapshot *snapshot) {
+    time_t instant = (time_t)(snapshot->next_utc_ms / 1000);
+    struct tm local;
+    char clock_text[16];
+
+    if (snapshot->snooze_failed)
+        (void)snprintf(
+            snooze_wait_text, sizeof(snooze_wait_text),
+            "スヌーズ予約を確認できません。通知から停止するか、アプリで状態を確認してください。");
+
+    else if (snapshot->next_utc_ms > 0 && (int64_t)instant == snapshot->next_utc_ms / 1000 &&
+             localtime_r(&instant, &local) != NULL &&
+             strftime(clock_text, sizeof(clock_text), "%H:%M", &local) != 0)
+        (void)snprintf(snooze_wait_text, sizeof(snooze_wait_text), "%sにもう一度鳴ります。",
+                       clock_text);
+
+    else
+        (void)snprintf(snooze_wait_text, sizeof(snooze_wait_text),
+                       "スヌーズ待ちです。予約した時刻にもう一度鳴ります。");
+
+    nk_ui_alarm_set_schedule_status(snooze_wait_text);
+}
+
 // C側の状態を共有UIへ反映する。この関数はメインスレッドだけで呼ぶ。
 static nk_result sync_alarm_screen(nk_android_lvgl *application_ui, bool *show_application) {
     nk_android_alarm_snapshot snapshot;
     nk_android_alarm_runtime_snapshot(&snapshot);
 
+    // 鳴動・待機・取り消しの再試行が終わるまで、通常予約の更新を止める。
+    nk_android_lvgl_pause_alarm_schedule(application_ui, snapshot.busy);
+
     if (snapshot.alarm.state == NK_ALARM_RINGING) {
         bool open_screen = !alarm_screen_open || displayed_alarm_id != snapshot.alarm_id ||
+                           displayed_can_snooze != snapshot.can_snooze ||
                            nk_ui_current() != NK_UI_ALARM_RINGING;
 
         displayed_alarm = snapshot.alarm;
@@ -63,15 +122,22 @@ static nk_result sync_alarm_screen(nk_android_lvgl *application_ui, bool *show_a
 
         if (open_screen) {
             alarm_request_failed = false;
+            snooze_request_failed = false;
 
-            if (!nk_ui_alarm_ringing_open(&displayed_alarm, alarm_stop_clicked, NULL))
+            if (!nk_ui_alarm_ringing_open_with_snooze(
+                    &displayed_alarm, snapshot.snooze_min, alarm_stop_clicked,
+                    snapshot.can_snooze ? alarm_snooze_clicked : NULL, NULL))
                 return NK_ERROR_IO;
 
+            displayed_can_snooze = snapshot.can_snooze;
             alarm_screen_open = true;
         }
 
         nk_ui_alarm_ringing_set_active_stop_status(false,
                                                    snapshot.stop_failed || alarm_request_failed);
+
+        nk_ui_alarm_ringing_set_active_snooze_status(false, snapshot.snooze_failed ||
+                                                                snooze_request_failed);
 
         if (!*show_application) {
             nk_result result = nk_android_lvgl_activate(application_ui);
@@ -85,14 +151,35 @@ static nk_result sync_alarm_screen(nk_android_lvgl *application_ui, bool *show_a
         return NK_OK;
     }
 
-    if (alarm_screen_open) {
-        displayed_alarm = snapshot.alarm;
+    bool close_screen = alarm_screen_open;
+
+    // 同じ案内を毎フレーム設定し直さず、状態が変わったときだけ更新する。
+    bool update_wait_notice =
+        snapshot.alarm.state == NK_ALARM_SNOOZED &&
+        (displayed_alarm.state != NK_ALARM_SNOOZED || displayed_alarm_id != snapshot.alarm_id ||
+         displayed_next_utc_ms != snapshot.next_utc_ms ||
+         displayed_snooze_failed != snapshot.snooze_failed || close_screen);
+
+    displayed_alarm = snapshot.alarm;
+    displayed_alarm_id = snapshot.alarm_id;
+    displayed_next_utc_ms = snapshot.next_utc_ms;
+    displayed_snooze_failed = snapshot.snooze_failed;
+
+    if (close_screen) {
         nk_ui_alarm_ringing_reset();
 
         alarm_screen_open = false;
         alarm_request_failed = false;
-        nk_ui_open(NK_UI_HOME);
+        snooze_request_failed = false;
 
+        // スヌーズ後は睡眠モードで案内を表示し、停止後はホームへ戻る。
+        nk_ui_open(snapshot.alarm.state == NK_ALARM_SNOOZED ? NK_UI_NIGHT : NK_UI_HOME);
+    }
+
+    if (update_wait_notice)
+        show_snooze_wait_notice(&snapshot);
+
+    if (close_screen) {
         nk_result result = nk_android_lvgl_activate(application_ui);
 
         if (result != NK_OK)
@@ -551,6 +638,13 @@ cleanup:
     // UIだけの状態を解除する。受信箱やアラーム制御は初期化し直さない。
     alarm_screen_open = false;
     alarm_request_failed = false;
+    snooze_request_failed = false;
+    displayed_alarm = (nk_alarm){0};
+    displayed_alarm_id = 0;
+    displayed_can_snooze = false;
+    displayed_snooze_failed = false;
+    displayed_next_utc_ms = 0;
+    snooze_wait_text[0] = '\0';
     if (renderer != NULL) {
         SDL_DestroyRenderer(renderer);
     }

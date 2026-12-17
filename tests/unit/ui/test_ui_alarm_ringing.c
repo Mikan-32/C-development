@@ -340,6 +340,76 @@ static void test_snooze_pending_and_failure_display(void) {
   lv_obj_delete(test_parent);
 }
 
+// 指定した文字列のラベルを、子部品も含めて探す。
+static lv_obj_t *snooze_check_find_label(lv_obj_t *root, const char *text) {
+  if (root == NULL)
+    return NULL;
+
+  if (lv_obj_check_type(root, &lv_label_class) &&
+      strcmp(lv_label_get_text(root), text) == 0)
+    return root;
+
+  for (int32_t i = 0; i < (int32_t)lv_obj_get_child_count(root); ++i) {
+    lv_obj_t *found = snooze_check_find_label(lv_obj_get_child(root, i), text);
+
+    if (found != NULL)
+      return found;
+  }
+
+  return NULL;
+}
+
+// 再描画後も操作先と予約状態が残り、解除後は古い操作先を呼ばないことを確認する。
+static void test_snooze_binding_survives_refresh_and_reset(void) {
+  int counts[2] = {0};
+  nk_alarm alarm = {.state = NK_ALARM_RINGING, .used_count = 0, .max_count = 3};
+
+  nk_ui_init();
+
+  TEST_ASSERT_TRUE(nk_ui_alarm_ringing_open_with_snooze(
+      &alarm, 5, snooze_check_on_stop, snooze_check_on_snooze, counts));
+
+  nk_ui_alarm_ringing_set_active_snooze_status(true, false);
+  nk_ui_refresh();
+
+  lv_obj_t *label =
+      snooze_check_find_label(lv_screen_active(), "5分後にもう一度（あと3回）");
+  TEST_ASSERT_NOT_NULL(label);
+
+  lv_obj_t *button = lv_obj_get_parent(label);
+  TEST_ASSERT_TRUE(lv_obj_has_state(button, LV_STATE_DISABLED));
+  TEST_ASSERT_NOT_NULL(
+      snooze_check_find_label(lv_screen_active(), "スヌーズを予約しています"));
+
+  nk_ui_alarm_ringing_set_active_snooze_status(false, true);
+  nk_ui_refresh();
+
+  label =
+      snooze_check_find_label(lv_screen_active(), "5分後にもう一度（あと3回）");
+  TEST_ASSERT_NOT_NULL(label);
+
+  button = lv_obj_get_parent(label);
+  TEST_ASSERT_FALSE(lv_obj_has_state(button, LV_STATE_DISABLED));
+  TEST_ASSERT_NOT_NULL(snooze_check_find_label(
+      lv_screen_active(),
+      "スヌーズを予約できませんでした。もう一度操作してください"));
+
+  (void)lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+
+  TEST_ASSERT_EQUAL_INT(0, counts[0]);
+  TEST_ASSERT_EQUAL_INT(1, counts[1]);
+  TEST_ASSERT_EQUAL_INT(0, alarm.used_count);
+
+  nk_ui_alarm_ringing_reset();
+
+  TEST_ASSERT_FALSE(nk_ui_alarm_ringing_is_active());
+  TEST_ASSERT_TRUE(lv_obj_has_state(button, LV_STATE_DISABLED));
+
+  // イベントを直接送っても、解除済みのコールバックは呼ばれない。
+  (void)lv_obj_send_event(button, LV_EVENT_CLICKED, NULL);
+  TEST_ASSERT_EQUAL_INT(1, counts[1]);
+}
+
 // ウィンドウを作らず、メモリー上の表示先で画面のテストを実行する。
 int main(void) {
   lv_init();
@@ -369,6 +439,7 @@ int main(void) {
   RUN_TEST(test_snooze_button_requests_without_changing_count);
   RUN_TEST(test_snooze_button_is_absent_at_limit);
   RUN_TEST(test_snooze_pending_and_failure_display);
+  RUN_TEST(test_snooze_binding_survives_refresh_and_reset);
   int failures = UNITY_END();
 
   nk_theme_deinit();
