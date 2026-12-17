@@ -1,8 +1,15 @@
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
+#include "alarm_calendar.h"
 #include "android_alarm_schedule.h"
 #include "android_bridge.h"
 #include "unity.h"
 
+#include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define HOUR_MS INT64_C(3600000)
 #define DAY_MS  (24 * HOUR_MS)
@@ -16,12 +23,20 @@ static int s_clock_calls;
 static int s_schedule_calls;
 static int s_cancel_calls;
 static int64_t s_scheduled_ms;
+static bool s_snooze_allowed;
 
 void setUp(void);
 void tearDown(void);
 
 /* Android呼び出しの代わりに、月曜6時の時計と成功する予約処理を用意する。 */
 void setUp(void) {
+#if defined(_WIN32)
+    TEST_ASSERT_EQUAL_INT(0, _putenv_s("TZ", "UTC0"));
+    _tzset();
+#else
+    TEST_ASSERT_EQUAL_INT(0, setenv("TZ", "UTC0", 1));
+    tzset();
+#endif
     s_clock = (nk_android_alarm_clock){.utc_now_ms = BASE_MS + 6 * HOUR_MS, .weekday = 1};
     for (int day = 0; day < 7; ++day) {
         s_clock.weekday_ms[day] = BASE_MS + day * DAY_MS + 390 * INT64_C(60000);
@@ -34,6 +49,7 @@ void setUp(void) {
     s_schedule_calls = 0;
     s_cancel_calls = 0;
     s_scheduled_ms = 0;
+    s_snooze_allowed = false;
 }
 
 void tearDown(void) {
@@ -55,7 +71,7 @@ nk_result nk_android_bridge_alarm_schedule(int id, int64_t at_utc_ms, bool snooz
                                            const char *title, const char *body) {
     ++s_schedule_calls;
     TEST_ASSERT_EQUAL_INT(NK_ANDROID_USER_ALARM_ID, id);
-    TEST_ASSERT_FALSE(snooze_allowed);
+    s_snooze_allowed = snooze_allowed;
     TEST_ASSERT_EQUAL_STRING("ねむのき", title);
     TEST_ASSERT_EQUAL_STRING("起きる時刻です", body);
     s_scheduled_ms = at_utc_ms;
@@ -86,6 +102,7 @@ static void test_selects_and_registers_next_alarm(void) {
     TEST_ASSERT_EQUAL_INT(1, s_clock_calls);
     TEST_ASSERT_EQUAL_INT(1, s_schedule_calls);
     TEST_ASSERT_EQUAL_INT(0, s_cancel_calls);
+    TEST_ASSERT_TRUE(s_snooze_allowed);
 }
 
 /* 金曜の時刻を過ぎ、休日オフなら月曜の候補を予約する。 */
@@ -181,6 +198,47 @@ static void test_invalid_arguments(void) {
     TEST_ASSERT_EQUAL_INT(0, s_cancel_calls);
 }
 
+// 設定回数が0ならスヌーズを出さず、1以上なら通知で操作できることを確認する。
+static void test_snooze_flag_follows_limit(void) {
+    nk_alarm_settings settings = nk_alarm_settings_default();
+    nk_alarm_next next = {0};
+
+    settings.max_count = 0;
+
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_apply(&settings, &next));
+    TEST_ASSERT_FALSE(s_snooze_allowed);
+
+    settings.max_count = 1;
+
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_apply(&settings, &next));
+    TEST_ASSERT_TRUE(s_snooze_allowed);
+    TEST_ASSERT_EQUAL_INT(2, s_schedule_calls);
+}
+
+// Cの日付変換から次回選択・予約までを接続し、年越しを確認する。
+static void test_real_calendar_selects_next_year(void) {
+    nk_alarm_settings settings = nk_alarm_settings_default();
+    nk_alarm_calendar calendar;
+
+    TEST_ASSERT_TRUE(nk_alarm_calendar_make(&settings, INT64_C(1735686000000), &calendar));
+
+    s_clock.utc_now_ms = calendar.utc_now_ms;
+    s_clock.weekday = calendar.weekday;
+
+    for (int day = 0; day < 7; ++day) {
+        s_clock.weekday_ms[day] = calendar.weekday_ms[day];
+        s_clock.weekend_ms[day] = calendar.weekend_ms[day];
+    }
+
+    nk_alarm_next next = {0};
+
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_apply(&settings, &next));
+    TEST_ASSERT_EQUAL_INT(1, next.days_ahead);
+    TEST_ASSERT_EQUAL_INT(3, next.weekday);
+    TEST_ASSERT_EQUAL_INT64(INT64_C(1735713000000), s_scheduled_ms);
+    TEST_ASSERT_EQUAL_INT64(s_scheduled_ms, next.at_utc_ms);
+}
+
 /* 日時選択からOS予約までの接続を、失敗時も含めて確認する。 */
 int main(void) {
     UNITY_BEGIN();
@@ -192,5 +250,7 @@ int main(void) {
     RUN_TEST(test_cancel_failure_preserves_output);
     RUN_TEST(test_bad_clock_does_not_schedule);
     RUN_TEST(test_invalid_arguments);
+    RUN_TEST(test_snooze_flag_follows_limit);
+    RUN_TEST(test_real_calendar_selects_next_year);
     return UNITY_END();
 }

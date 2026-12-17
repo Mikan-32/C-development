@@ -41,9 +41,10 @@ nk_result nk_android_alarm_apply(const nk_alarm_settings *settings, nk_alarm_nex
         if (!nk_alarm_next_find(settings, calendar.clock.weekday, calendar.clock.utc_now_ms,
                                 resolve_time, &calendar, &next))
             return NK_ERROR_IO;
-        /* スヌーズ処理の接続までは、通知にスヌーズボタンを表示しない。 */
-        result = nk_android_bridge_alarm_schedule(NK_ANDROID_USER_ALARM_ID, next.at_utc_ms, false,
-                                                  "ねむのき", "起きる時刻です");
+        // 設定回数が1回以上なら、通知のスヌーズ操作を許可する。
+        result =
+            nk_android_bridge_alarm_schedule(NK_ANDROID_USER_ALARM_ID, next.at_utc_ms,
+                                             settings->max_count > 0, "ねむのき", "起きる時刻です");
     }
     if (result == NK_OK)
         *out_next = next;

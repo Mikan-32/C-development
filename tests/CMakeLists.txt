@@ -296,3 +296,10 @@ nk_add_core_test(
     alarm.control
     nk_alarm
 )
+
+nk_add_core_test(
+    nk_alarm_calendar_check
+    unit/alarm_calendar_check.c
+    alarm.calendar
+    nk_alarm
+)

@@ -5,3 +5,4 @@ target_link_libraries(nk_alarm PUBLIC nk_options)
 target_sources(nk_alarm PRIVATE alarm_events.c)
 # 停止・スヌーズ・期限切れを、実際の操作先へ接続する制御。
 target_sources(nk_alarm PRIVATE alarm_control.c)
+target_sources(nk_alarm PRIVATE alarm_calendar.c)
