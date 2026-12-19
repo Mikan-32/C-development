@@ -28,6 +28,10 @@ static int s_operation_order;
 static int s_write_order;
 static int s_schedule_order;
 static int s_stop_order;
+static nk_result s_read_result;
+static int s_read_calls;
+static nk_alarm_checkpoint s_saved_checkpoints[2];
+static bool s_saved_present[2];
 
 void setUp(void);
 void tearDown(void);
@@ -85,14 +89,41 @@ bool nk_android_bridge_alarm_checkpoint_supported(void) {
     return s_checkpoint_supported;
 }
 
-// 保存に成功した値と、保存が呼ばれた順序を記録する。
+// 手動と自動モードの保存先を、別々の場所へ対応付ける。
+static int saved_slot(int id) {
+    return id == 80001 ? 0 : id == 201 ? 1 : -1;
+}
+
+// 保存済みの値を読み、未保存や読み込み失敗もテストから指定できるようにする。
+nk_result nk_android_bridge_alarm_checkpoint_read(int id, nk_alarm_checkpoint *out_checkpoint) {
+    ++s_read_calls;
+    int slot = saved_slot(id);
+    TEST_ASSERT_TRUE(slot >= 0);
+    TEST_ASSERT_NOT_NULL(out_checkpoint);
+    int64_t values[NK_ALARM_CHECKPOINT_FIELDS];
+
+    if (s_read_result == NK_OK && s_saved_present[slot] &&
+        s_saved_checkpoints[slot].alarm_id == id &&
+        nk_alarm_checkpoint_encode(&s_saved_checkpoints[slot], values,
+                                   NK_ALARM_CHECKPOINT_FIELDS)) {
+        *out_checkpoint = s_saved_checkpoints[slot];
+        return NK_OK;
+    }
+    nk_result failure = s_saved_present[slot] ? NK_ERROR_IO : NK_ERROR_NOT_RUNNING;
+    return s_read_result == NK_OK ? failure : s_read_result;
+}
+
+// 成功した保存値をIDごとに保持し、最後の保存値と呼び出し順も記録する。
 nk_result nk_android_bridge_alarm_checkpoint_write(const nk_alarm_checkpoint *checkpoint) {
     ++s_write_calls;
     s_write_order = ++s_operation_order;
-
+    int slot = checkpoint == NULL ? -1 : saved_slot(checkpoint->alarm_id);
     int64_t values[NK_ALARM_CHECKPOINT_FIELDS];
-    if (s_write_result == NK_OK &&
+
+    if (slot >= 0 && s_write_result == NK_OK &&
         nk_alarm_checkpoint_encode(checkpoint, values, NK_ALARM_CHECKPOINT_FIELDS)) {
+        s_saved_checkpoints[slot] = *checkpoint;
+        s_saved_present[slot] = true;
         s_checkpoint = *checkpoint;
         return NK_OK;
     }
@@ -124,6 +155,13 @@ void setUp(void) {
     s_write_order = 0;
     s_schedule_order = 0;
     s_stop_order = 0;
+
+    s_read_result = NK_OK;
+    s_read_calls = 0;
+    for (int i = 0; i < 2; ++i) {
+        s_saved_checkpoints[i] = (nk_alarm_checkpoint){0};
+        s_saved_present[i] = false;
+    }
 
     nk_alarm_settings settings = nk_alarm_settings_default();
     nk_android_alarm_runtime_configure(&settings);
@@ -432,6 +470,9 @@ static void test_save_failure_leaves_ringing(void) {
 
 // 保存先が未接続なら、従来どおり同じプロセス内で制御することを確認する。
 static void test_storage_unavailable_keeps_process_control(void) {
+    s_checkpoint_supported = false;
+    TEST_ASSERT_FALSE(nk_android_bridge_alarm_checkpoint_supported());
+
     TEST_ASSERT_TRUE(nk_android_alarm_events_on_scheduled(80001, 0, s_elapsed_ms));
     TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
     TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_snooze(80001));
@@ -533,6 +574,229 @@ static void test_automode_uses_base_storage_key(void) {
     TEST_ASSERT_EQUAL_INT(1, s_checkpoint.used_count);
 }
 
+// Cのメモリーだけを失わせ、OS側の保存値は残してプロセス再作成を模擬する。
+static void restart_with_saved_records(int64_t utc_ms) {
+    nk_android_alarm_runtime_reset_for_test();
+    s_elapsed_ms = 0;
+    s_utc_ms = utc_ms;
+    s_read_calls = 0;
+    s_write_calls = 0;
+    s_stop_calls = 0;
+    s_cancel_calls = 0;
+    s_schedule_calls = 0;
+}
+
+// 保存値から使用回数と上限を読み戻し、次の回数で予約することを確認する。
+static void test_cold_snooze_loads_saved_count(void) {
+    s_checkpoint_supported = true;
+    s_saved_present[0] = true;
+    s_saved_checkpoints[0] = saved_wait(80001);
+    restart_with_saved_records(1300000);
+    TEST_ASSERT_TRUE(nk_android_alarm_events_on_scheduled(80002, 0, s_elapsed_ms));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+
+    nk_android_alarm_snapshot snapshot;
+    nk_android_alarm_runtime_snapshot(&snapshot);
+    TEST_ASSERT_EQUAL_INT(NK_ALARM_RINGING, snapshot.alarm.state);
+    TEST_ASSERT_EQUAL_INT(1, snapshot.alarm.used_count);
+    TEST_ASSERT_EQUAL_INT(3, snapshot.alarm.max_count);
+    TEST_ASSERT_TRUE(snapshot.can_snooze);
+    TEST_ASSERT_EQUAL_INT(1, s_read_calls);
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_snooze(80002));
+    TEST_ASSERT_EQUAL_INT(2, s_saved_checkpoints[0].used_count);
+    TEST_ASSERT_EQUAL_INT(1, s_read_calls);
+}
+
+// 停止記録を先に保存し、再作成後の遅れた通知でも再開しないことを確認する。
+static void test_saved_stop_blocks_late_ring(void) {
+    s_checkpoint_supported = true;
+    TEST_ASSERT_TRUE(nk_android_alarm_events_on_scheduled(80001, 0, s_elapsed_ms));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_snooze(80001));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_stop(80001));
+    TEST_ASSERT_EQUAL_INT(NK_ALARM_STOPPED, s_saved_checkpoints[0].state);
+    TEST_ASSERT_TRUE(s_write_order < s_stop_order);
+
+    restart_with_saved_records(s_utc_ms - 1000);
+    TEST_ASSERT_TRUE(nk_android_alarm_events_on_scheduled(80002, 0, s_elapsed_ms));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    nk_android_alarm_snapshot snapshot;
+    nk_android_alarm_runtime_snapshot(&snapshot);
+    TEST_ASSERT_EQUAL_INT(NK_ALARM_STOPPED, snapshot.alarm.state);
+    TEST_ASSERT_EQUAL_INT(80002, s_stopped_id);
+    TEST_ASSERT_EQUAL_INT(0, s_schedule_calls);
+}
+
+// 記録なし・破損・読み込み失敗・時計の逆行では、追加スヌーズを許可しない。
+static void test_unusable_records_only_allow_stop(void) {
+    s_checkpoint_supported = true;
+    for (int condition = 0; condition < 4; ++condition) {
+        restart_with_saved_records(condition == 3 ? 999999 : 1300000);
+        s_saved_checkpoints[0] = saved_wait(80001);
+        s_saved_present[0] = condition != 0;
+        s_read_result = condition == 2 ? NK_ERROR_IO : NK_OK;
+        s_saved_checkpoints[0].version = condition == 1 ? 99 : NK_ALARM_CHECKPOINT_VERSION;
+        TEST_ASSERT_TRUE(nk_android_alarm_events_on_scheduled(80002, 0, s_elapsed_ms));
+        TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+        nk_android_alarm_snapshot snapshot;
+        nk_android_alarm_runtime_snapshot(&snapshot);
+        TEST_ASSERT_EQUAL_INT(NK_ALARM_RINGING, snapshot.alarm.state);
+        TEST_ASSERT_EQUAL_INT(0, snapshot.alarm.max_count);
+        TEST_ASSERT_FALSE(snapshot.can_snooze);
+    }
+}
+
+// 再鳴動期限から10分以上過ぎた記録は、停止して保存し直すことを確認する。
+static void test_expired_disk_record_is_closed(void) {
+    s_checkpoint_supported = true;
+    s_saved_present[0] = true;
+    s_saved_checkpoints[0] = saved_wait(80001);
+    restart_with_saved_records(1900000);
+    TEST_ASSERT_TRUE(nk_android_alarm_events_on_scheduled(80002, 0, s_elapsed_ms));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    nk_android_alarm_snapshot snapshot;
+    nk_android_alarm_runtime_snapshot(&snapshot);
+    TEST_ASSERT_EQUAL_INT(NK_ALARM_STOPPED, snapshot.alarm.state);
+    TEST_ASSERT_EQUAL_INT(NK_ALARM_STOPPED, s_saved_checkpoints[0].state);
+    TEST_ASSERT_EQUAL_INT(80002, s_stopped_id);
+}
+
+// 保存に失敗しても鳴動を止め、停止記録だけを1秒後に再試行する。
+static void test_stop_save_failure_retries_after_muting(void) {
+    s_checkpoint_supported = true;
+    TEST_ASSERT_TRUE(nk_android_alarm_events_on_scheduled(80001, 0, s_elapsed_ms));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_snooze(80001));
+    s_write_result = NK_ERROR_IO;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_stop(80001));
+    nk_android_alarm_snapshot snapshot;
+    nk_android_alarm_runtime_snapshot(&snapshot);
+    TEST_ASSERT_EQUAL_INT(NK_ALARM_STOPPED, snapshot.alarm.state);
+    TEST_ASSERT_EQUAL_INT(NK_ALARM_SNOOZED, s_saved_checkpoints[0].state);
+    TEST_ASSERT_EQUAL_INT(2, s_stop_calls);
+    TEST_ASSERT_EQUAL_INT(2, s_write_calls);
+
+    s_write_result = NK_OK;
+    s_elapsed_ms += 999;
+    s_utc_ms += 999;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    TEST_ASSERT_EQUAL_INT(2, s_write_calls);
+    ++s_elapsed_ms;
+    ++s_utc_ms;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    TEST_ASSERT_EQUAL_INT(3, s_write_calls);
+    TEST_ASSERT_EQUAL_INT(2, s_stop_calls);
+    TEST_ASSERT_EQUAL_INT(NK_ALARM_STOPPED, s_saved_checkpoints[0].state);
+}
+
+// 停止依頼後にOSの停止が失敗しても、新しいスヌーズは許可しない。
+static void test_failed_stop_blocks_snooze(void) {
+    s_checkpoint_supported = true;
+    TEST_ASSERT_TRUE(nk_android_alarm_events_on_scheduled(80001, 0, s_elapsed_ms));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    s_stop_result = NK_ERROR_IO;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_stop(80001));
+    nk_android_alarm_snapshot snapshot;
+    nk_android_alarm_runtime_snapshot(&snapshot);
+    TEST_ASSERT_TRUE(snapshot.stop_failed);
+    TEST_ASSERT_FALSE(snapshot.can_snooze);
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_snooze(80001));
+    TEST_ASSERT_EQUAL_INT(0, s_schedule_calls);
+    TEST_ASSERT_EQUAL_INT(NK_ALARM_STOPPED, s_saved_checkpoints[0].state);
+}
+
+// 未保存の停止記録が、後のスヌーズ保存を上書きしないことを確認する。
+static void test_old_stop_retry_does_not_overwrite_new_snooze(void) {
+    s_checkpoint_supported = true;
+    TEST_ASSERT_TRUE(nk_android_alarm_events_on_scheduled(80001, 0, s_elapsed_ms));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    s_write_result = NK_ERROR_IO;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_stop(80001));
+
+    s_elapsed_ms += 60000;
+    s_utc_ms += 60000;
+    TEST_ASSERT_TRUE(nk_android_alarm_events_on_scheduled(80001, 0, s_elapsed_ms));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_snooze(80001));
+    TEST_ASSERT_EQUAL_INT(0, s_schedule_calls);
+
+    s_write_result = NK_OK;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_snooze(80001));
+    s_elapsed_ms += 2000;
+    s_utc_ms += 2000;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    TEST_ASSERT_EQUAL_INT(NK_ALARM_SNOOZED, s_saved_checkpoints[0].state);
+    TEST_ASSERT_EQUAL_INT(1, s_saved_checkpoints[0].used_count);
+}
+
+// 状態不明の停止では古い記録を読み込まず、停止失敗中も復元を拒否する。
+static void test_cold_stop_never_loads_old_state(void) {
+    s_checkpoint_supported = true;
+    s_saved_present[0] = true;
+    nk_alarm_checkpoint old = saved_wait(80001);
+    s_saved_checkpoints[0] = old;
+    s_stop_result = NK_ERROR_IO;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_stop(80002));
+    TEST_ASSERT_EQUAL_INT(0, s_read_calls);
+    TEST_ASSERT_EQUAL_INT(NK_ALARM_STOPPED, s_saved_checkpoints[0].state);
+    TEST_ASSERT_EQUAL_INT(NK_ERROR_NOT_RUNNING, nk_android_alarm_runtime_restore(80002, &old));
+
+    TEST_ASSERT_TRUE(nk_android_alarm_events_on_scheduled(80002, 0, s_elapsed_ms));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    nk_android_alarm_snapshot snapshot;
+    nk_android_alarm_runtime_snapshot(&snapshot);
+    TEST_ASSERT_EQUAL_INT(NK_ALARM_STOPPED, snapshot.alarm.state);
+    TEST_ASSERT_EQUAL_INT(0, s_read_calls);
+}
+
+// 自動モードの復元と停止で、手動アラームの保存値を変更しない。
+static void test_disk_restore_keeps_manual_and_auto_separate(void) {
+    s_checkpoint_supported = true;
+    s_saved_present[0] = true;
+    s_saved_present[1] = true;
+    s_saved_checkpoints[0] = saved_wait(80001);
+    s_saved_checkpoints[1] = saved_wait(201);
+    restart_with_saved_records(1300000);
+    TEST_ASSERT_TRUE(nk_android_alarm_events_on_scheduled(80003, 0, s_elapsed_ms));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_stop(201));
+    TEST_ASSERT_EQUAL_INT(80003, s_stopped_id);
+    TEST_ASSERT_EQUAL_INT(NK_ALARM_STOPPED, s_saved_checkpoints[1].state);
+    TEST_ASSERT_EQUAL_INT(NK_ALARM_SNOOZED, s_saved_checkpoints[0].state);
+}
+
+// 新しい通常アラームでは、前の保存値を読み込んで使用回数を引き継がない。
+static void test_new_regular_does_not_load_old_record(void) {
+    s_checkpoint_supported = true;
+    s_saved_present[0] = true;
+    s_saved_checkpoints[0] = saved_wait(80001);
+    TEST_ASSERT_TRUE(nk_android_alarm_events_on_scheduled(80001, 0, s_elapsed_ms));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    nk_android_alarm_snapshot snapshot;
+    nk_android_alarm_runtime_snapshot(&snapshot);
+    TEST_ASSERT_EQUAL_INT(NK_ALARM_RINGING, snapshot.alarm.state);
+    TEST_ASSERT_EQUAL_INT(0, snapshot.alarm.used_count);
+    TEST_ASSERT_EQUAL_INT(0, s_read_calls);
+}
+
+// 予約取り消しの失敗で鳴動停止を省略せず、手動の再試行も許可する。
+static void test_cancel_failure_still_requests_mute(void) {
+    s_checkpoint_supported = true;
+    nk_alarm_checkpoint checkpoint = saved_wait(80001);
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_restore(80002, &checkpoint));
+    s_cancel_result = NK_ERROR_IO;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_stop(80002));
+    TEST_ASSERT_EQUAL_INT(1, s_stop_calls);
+    TEST_ASSERT_EQUAL_INT(80002, s_stopped_id);
+    TEST_ASSERT_EQUAL_INT(NK_ALARM_STOPPED, s_saved_checkpoints[0].state);
+
+    s_cancel_result = NK_OK;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_stop(80002));
+    nk_android_alarm_snapshot snapshot;
+    nk_android_alarm_runtime_snapshot(&snapshot);
+    TEST_ASSERT_EQUAL_INT(NK_ALARM_STOPPED, snapshot.alarm.state);
+}
+
 // 予約ID・使用回数・失敗時の保護と、並行する復元要求を確認する。
 int main(void) {
     UNITY_BEGIN();
@@ -555,6 +819,17 @@ int main(void) {
     RUN_TEST(test_cancel_failure_blocks_further_snooze);
     RUN_TEST(test_early_snooze_keeps_saved_count);
     RUN_TEST(test_automode_uses_base_storage_key);
+    RUN_TEST(test_cold_snooze_loads_saved_count);
+    RUN_TEST(test_saved_stop_blocks_late_ring);
+    RUN_TEST(test_unusable_records_only_allow_stop);
+    RUN_TEST(test_expired_disk_record_is_closed);
+    RUN_TEST(test_stop_save_failure_retries_after_muting);
+    RUN_TEST(test_failed_stop_blocks_snooze);
+    RUN_TEST(test_old_stop_retry_does_not_overwrite_new_snooze);
+    RUN_TEST(test_cold_stop_never_loads_old_state);
+    RUN_TEST(test_disk_restore_keeps_manual_and_auto_separate);
+    RUN_TEST(test_new_regular_does_not_load_old_record);
+    RUN_TEST(test_cancel_failure_still_requests_mute);
 
     return UNITY_END();
 }

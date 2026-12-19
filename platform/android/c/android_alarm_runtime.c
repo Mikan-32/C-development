@@ -22,6 +22,10 @@ typedef struct alarm_route {
     bool operation_failed;
     int64_t retry_at_ms;
     int64_t next_utc_ms;
+    bool stop_requested;
+    bool save_pending;
+    int64_t save_retry_at_ms;
+    nk_alarm_checkpoint stop_checkpoint;
 } alarm_route;
 
 static alarm_route routes[2] = {{.base_id = NK_ANDROID_USER_ALARM_ID,
@@ -116,25 +120,92 @@ static bool cancel_snooze(alarm_route *route) {
     return true;
 }
 
-// スヌーズ予約を取り消してから、実際に鳴っている通知の停止を依頼する。
+// 停止記録の保存が失敗した場合に、次の再試行時刻を決める。
+static void retry_stop_save_later(alarm_route *route) {
+    route->save_retry_at_ms = processing_ms > INT64_MAX - NK_ALARM_STOP_RETRY_MS
+                                  ? INT64_MAX
+                                  : processing_ms + NK_ALARM_STOP_RETRY_MS;
+}
+
+// 未保存の停止記録だけを書き込む。成功するまで同じ記録を保持する。
+static bool flush_stop_checkpoint(alarm_route *route) {
+    if (!route->save_pending)
+        return true;
+
+    // 時計を取得できなかった場合は、取得できるようになってから記録を作る。
+    if (route->stop_checkpoint.version == 0) {
+        int64_t utc_ms;
+        int64_t elapsed_ms;
+        if (!read_utc_ms(&utc_ms) || nk_android_bridge_alarm_elapsed_ms(&elapsed_ms) != NK_OK) {
+            retry_stop_save_later(route);
+            return false;
+        }
+
+        const nk_alarm_control *control = find_control(route->base_id);
+        if (control->alarm_id == 0) {
+            route->stop_checkpoint =
+                (nk_alarm_checkpoint){.version = NK_ALARM_CHECKPOINT_VERSION,
+                                      .alarm_id = route->base_id,
+                                      .state = NK_ALARM_STOPPED,
+                                      .snooze_min = settings_ready ? next_settings.snooze_min : 5,
+                                      .saved_utc_ms = utc_ms};
+        } else {
+            nk_alarm_control stopped = *control;
+            (void)nk_alarm_timer_stop(&stopped.timer);
+            if (!nk_alarm_control_export(&stopped, utc_ms, elapsed_ms, &route->stop_checkpoint)) {
+                retry_stop_save_later(route);
+                return false;
+            }
+        }
+    }
+
+    if (!check_result(nk_android_bridge_alarm_checkpoint_write(&route->stop_checkpoint),
+                      "Save stopped alarm failed", route->base_id)) {
+        retry_stop_save_later(route);
+        return false;
+    }
+
+    route->save_pending = false;
+    route->save_retry_at_ms = 0;
+    return true;
+}
+
+// 停止の意図を先に記録する。保存失敗でも、呼び出し元は鳴動停止を続ける。
+static void request_stop_checkpoint(alarm_route *route) {
+    if (!route->stop_requested) {
+        route->stop_requested = true;
+        if (!route->save_pending && nk_android_bridge_alarm_checkpoint_supported()) {
+            route->save_pending = true;
+            route->stop_checkpoint = (nk_alarm_checkpoint){0};
+        }
+    }
+    (void)flush_stop_checkpoint(route);
+}
+
+// 停止記録と予約取り消しを処理し、現在の鳴動停止を依頼する。
 static bool stop_ringing(int id, bool cancel_wait, void *userdata) {
     (void)id;
     alarm_route *route = userdata;
+    request_stop_checkpoint(route);
 
-    if ((cancel_wait || route->pending || route->cancel_retry) && !cancel_snooze(route))
-        return false;
+    bool cancelled = true;
+    if (cancel_wait || route->pending || route->cancel_retry)
+        cancelled = cancel_snooze(route);
 
+    // 取り消しや保存が失敗していても、現在の鳴動停止は依頼する。
     bool stopped = check_result(nk_android_bridge_alarm_ringing_stop(route->ringing_id),
                                 "Stop ringing failed", route->ringing_id);
-
-    if (stopped)
+    if (stopped && cancelled)
         route->operation_failed = false;
-
-    return stopped;
+    return stopped && cancelled;
 }
 
 // 次の状態をコピー上で作り、保存できた場合だけ予約へ進める。
 static bool save_before_snooze(int id, int64_t at_utc_ms) {
+    alarm_route *route = &routes[route_index(id)];
+    if (route->stop_requested || !flush_stop_checkpoint(route))
+        return false;
+
     // 保存先が未接続の間は、従来のプロセス内制御だけで動作する。
     if (!nk_android_bridge_alarm_checkpoint_supported())
         return true;
@@ -205,6 +276,68 @@ void nk_android_alarm_runtime_configure(const nk_alarm_settings *settings) {
     SDL_UnlockMutex(runtime_mutex);
 }
 
+// runtimeのロックを取得済みの呼び出し元から、一度だけ保存値を復元する。
+static nk_result restore_checkpoint_locked(int index, int notification_id,
+                                           const nk_alarm_checkpoint *checkpoint) {
+    alarm_route *route = &routes[index];
+    if (checkpoint == NULL || checkpoint->alarm_id != route->base_id)
+        return NK_ERROR_ARGUMENT;
+    if (checkpoint->state != NK_ALARM_STOPPED) {
+        bool is_snooze = notification_id == route->snooze_id;
+        if (is_snooze != (checkpoint->used_count > 0) ||
+            (checkpoint->state == NK_ALARM_SNOOZED && !is_snooze))
+            return NK_ERROR_ARGUMENT;
+    }
+    if (route->known || route->stop_requested || route->save_pending ||
+        controls[index].timer.alarm.state != NK_ALARM_STOPPED)
+        return NK_ERROR_NOT_RUNNING;
+
+    int64_t utc_ms;
+    int64_t elapsed_ms;
+    if (!read_utc_ms(&utc_ms) || nk_android_bridge_alarm_elapsed_ms(&elapsed_ms) != NK_OK)
+        return NK_ERROR_IO;
+
+    const nk_alarm_control_ops ops = {.stop = stop_ringing, .snooze = reserve_snooze};
+    nk_alarm_control restored = controls[index];
+
+    // 停止記録には残り時間がないため、時計が戻っていても停止として引き継ぐ。
+    int64_t restore_utc_ms =
+        checkpoint->state == NK_ALARM_STOPPED && checkpoint->saved_utc_ms > utc_ms
+            ? checkpoint->saved_utc_ms
+            : utc_ms;
+    if (!nk_alarm_control_restore(&restored, checkpoint, restore_utc_ms, elapsed_ms, &ops, route))
+        return NK_ERROR_ARGUMENT;
+
+    controls[index] = restored;
+    route->known = true;
+    route->ringing_id = notification_id;
+    route->pending = checkpoint->state == NK_ALARM_SNOOZED;
+    route->next_utc_ms = route->pending ? checkpoint->deadline_utc_ms : 0;
+    route->cancel_retry = false;
+    route->retry_at_ms = 0;
+    route->operation_failed = false;
+    route->stop_requested = checkpoint->state == NK_ALARM_STOPPED;
+    if (elapsed_ms > processing_ms)
+        processing_ms = elapsed_ms;
+    return NK_OK;
+}
+
+// スヌーズ通知のときだけ保存先を読む。通常アラームは新しい回として開始する。
+static void load_snooze_checkpoint(int index, int notification_id) {
+    alarm_route *route = &routes[index];
+    if (route->known || route->stop_requested || route->save_pending ||
+        notification_id != route->snooze_id || !nk_android_bridge_alarm_checkpoint_supported())
+        return;
+
+    nk_alarm_checkpoint checkpoint;
+    nk_result result = nk_android_bridge_alarm_checkpoint_read(route->base_id, &checkpoint);
+    if (result == NK_OK)
+        result = restore_checkpoint_locked(index, notification_id, &checkpoint);
+
+    if (result != NK_ERROR_NOT_RUNNING)
+        (void)check_result(result, "Restore stored snooze failed", notification_id);
+}
+
 // 鳴動を開始する。再鳴動ではstartを呼ばず、使用回数と期限を引き継ぐ。
 static void handle_ring(int index, const nk_alarm_event *event) {
     nk_alarm_control *control = &controls[index];
@@ -255,7 +388,7 @@ static void handle_ring(int index, const nk_alarm_event *event) {
     }
 
     // 同じプロセスで終了済みのスヌーズが遅れて届いても、開始し直さない。
-    if (is_snooze && route->known) {
+    if (is_snooze && (route->known || route->stop_requested)) {
         (void)check_result(nk_android_bridge_alarm_ringing_stop(event->alarm_id),
                            "Stop expired snooze failed", event->alarm_id);
         return;
@@ -272,6 +405,7 @@ static void handle_ring(int index, const nk_alarm_event *event) {
         route->known = true;
         route->ringing_id = event->alarm_id;
         route->operation_failed = false;
+        route->stop_requested = false;
     } else {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "NkAlarm: Start control failed: id=%d",
                      event->alarm_id);
@@ -293,19 +427,22 @@ static void handle_event(const nk_alarm_event *event) {
     if (event->elapsed_ms > processing_ms)
         processing_ms = event->elapsed_ms;
 
+    if (event->kind != NK_ALARM_EVENT_STOP)
+        load_snooze_checkpoint(index, event->alarm_id);
+
     if (event->kind == NK_ALARM_EVENT_RING)
         handle_ring(index, event);
 
     else if (event->kind == NK_ALARM_EVENT_STOP) {
         if (control->timer.alarm.state == NK_ALARM_STOPPED) {
-            if (route->pending || route->cancel_retry)
-                (void)cancel_snooze(route);
+            request_stop_checkpoint(route);
+            bool cancelled = true;
+            if (route->pending || route->cancel_retry || !route->known)
+                cancelled = cancel_snooze(route);
 
             bool stopped = check_result(nk_android_bridge_alarm_ringing_stop(event->alarm_id),
                                         "Stop notification failed", event->alarm_id);
-
-            route->operation_failed = !stopped;
-
+            route->operation_failed = !stopped || !cancelled;
             if (stopped) {
                 route->known = true;
                 route->ringing_id = event->alarm_id;
@@ -341,6 +478,8 @@ nk_result nk_android_alarm_runtime_process(void) {
         }
 
         for (unsigned int i = 0; i < 2; ++i) {
+            if (routes[i].save_pending && processing_ms >= routes[i].save_retry_at_ms)
+                (void)flush_stop_checkpoint(&routes[i]);
             if (routes[i].cancel_retry && processing_ms >= routes[i].retry_at_ms)
                 (void)cancel_snooze(&routes[i]);
 
@@ -431,7 +570,8 @@ void nk_android_alarm_runtime_snapshot(nk_android_alarm_snapshot *out_snapshot) 
         snapshot.snooze_min = control->timer.snooze_min;
         snapshot.next_utc_ms = route->next_utc_ms;
 
-        snapshot.can_snooze = !route->cancel_retry &&
+        snapshot.can_snooze = !route->stop_requested && !route->save_pending &&
+                              !route->cancel_retry &&
                               nk_android_bridge_alarm_elapsed_ms(&now_ms) == NK_OK &&
                               nk_alarm_control_can_snooze(control, now_ms);
     }
@@ -487,56 +627,16 @@ nk_result nk_android_alarm_runtime_export(int alarm_id, nk_alarm_checkpoint *out
     return result;
 }
 
-// 同じアラームの保存値を検証し、通知IDと待機予約の対応も一緒に復元する。
+// 外部からの復元もロック内で処理し、既存状態を上書きしない。
 nk_result nk_android_alarm_runtime_restore(int notification_id,
                                            const nk_alarm_checkpoint *checkpoint) {
     int index = route_index(notification_id);
-
-    if (index < 0 || checkpoint == NULL || checkpoint->alarm_id != routes[index].base_id)
+    if (index < 0 || checkpoint == NULL)
         return NK_ERROR_ARGUMENT;
-
-    if (checkpoint->state != NK_ALARM_STOPPED) {
-        bool notification_is_snooze = notification_id == routes[index].snooze_id;
-
-        if (notification_is_snooze != (checkpoint->used_count > 0) ||
-            (checkpoint->state == NK_ALARM_SNOOZED && !notification_is_snooze))
-            return NK_ERROR_ARGUMENT;
-    }
-
     if (!lock_runtime())
         return NK_ERROR_MEMORY;
 
-    alarm_route *route = &routes[index];
-    nk_result result = NK_ERROR_NOT_RUNNING;
-
-    if (!route->known && controls[index].timer.alarm.state == NK_ALARM_STOPPED) {
-        int64_t utc_ms;
-        int64_t elapsed_ms;
-        result = NK_ERROR_IO;
-
-        if (read_utc_ms(&utc_ms) && nk_android_bridge_alarm_elapsed_ms(&elapsed_ms) == NK_OK) {
-            const nk_alarm_control_ops ops = {.stop = stop_ringing, .snooze = reserve_snooze};
-
-            nk_alarm_control restored = controls[index];
-            result = NK_ERROR_ARGUMENT;
-
-            if (nk_alarm_control_restore(&restored, checkpoint, utc_ms, elapsed_ms, &ops, route)) {
-                controls[index] = restored;
-                route->known = true;
-                route->ringing_id = notification_id;
-
-                // 保存時に待機中なら、期限が過ぎていても未処理予約として引き継ぐ。
-                route->pending = checkpoint->state == NK_ALARM_SNOOZED;
-                route->next_utc_ms = route->pending ? checkpoint->deadline_utc_ms : 0;
-
-                route->cancel_retry = false;
-                route->retry_at_ms = 0;
-                route->operation_failed = false;
-                result = NK_OK;
-            }
-        }
-    }
-
+    nk_result result = restore_checkpoint_locked(index, notification_id, checkpoint);
     SDL_UnlockMutex(runtime_mutex);
     return result;
 }
@@ -556,6 +656,10 @@ void nk_android_alarm_runtime_reset_for_test(void) {
         routes[i].operation_failed = false;
         routes[i].retry_at_ms = 0;
         routes[i].next_utc_ms = 0;
+        routes[i].stop_requested = false;
+        routes[i].save_pending = false;
+        routes[i].save_retry_at_ms = 0;
+        routes[i].stop_checkpoint = (nk_alarm_checkpoint){0};
     }
 
     processing_ms = 0;
