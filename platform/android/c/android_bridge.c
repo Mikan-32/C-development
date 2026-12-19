@@ -33,6 +33,8 @@ typedef struct nk_android_bridge_cache {
     jmethodID alarm_schedule;
     jmethodID alarm_cancel;
     jmethodID alarm_ringing_stop;
+    jmethodID checkpoint_read;
+    jmethodID checkpoint_write;
 } nk_android_bridge_cache;
 
 static nk_android_bridge_cache bridge;
@@ -208,6 +210,19 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 
     if (bridge.alarm_ringing_stop == NULL)
         (void)clear_exception(env, "optional alarmRingingStop");
+
+    // 保存機能は任意の接続とし、未実装でも既存の起動処理を継続する。
+    bridge.checkpoint_read =
+        (*env)->GetStaticMethodID(env, bridge.bridge_class, "alarmCheckpointRead", "(I)[J");
+
+    if (bridge.checkpoint_read == NULL)
+        (void)clear_exception(env, "optional alarmCheckpointRead");
+
+    bridge.checkpoint_write =
+        (*env)->GetStaticMethodID(env, bridge.bridge_class, "alarmCheckpointWrite", "(I[J)Z");
+
+    if (bridge.checkpoint_write == NULL)
+        (void)clear_exception(env, "optional alarmCheckpointWrite");
 
     // mainのカーテン予約処理を、Androidの予約処理へ接続する。
     nk_curtain_set_platform_scheduler(sync_curtain_schedule_to_android);
@@ -847,4 +862,102 @@ nk_result nk_android_bridge_alarm_utc_ms(int64_t *out_ms) {
     *out_ms = (int64_t)now.tv_sec * INT64_C(1000) + now.tv_nsec / INT64_C(1000000);
 
     return NK_OK;
+}
+
+// 保存キーは通常IDだけにし、スヌーズ用IDで別の記録を作らない。
+static bool checkpoint_alarm_id(int alarm_id) {
+    return alarm_id == NK_ANDROID_USER_ALARM_ID || alarm_id == NK_AUTOMODE_SCHED_ID_ALARM;
+}
+
+// 片方だけ実装されている場合も、保存・復元機能は未接続として扱う。
+bool nk_android_bridge_alarm_checkpoint_supported(void) {
+    return bridge.bridge_class != NULL && bridge.checkpoint_read != NULL &&
+           bridge.checkpoint_write != NULL;
+}
+
+// LongArrayをローカル参照として受け取り、全項目を検証してから返す。
+nk_result nk_android_bridge_alarm_checkpoint_read(int alarm_id,
+                                                  nk_alarm_checkpoint *out_checkpoint) {
+    if (!checkpoint_alarm_id(alarm_id) || out_checkpoint == NULL)
+        return NK_ERROR_ARGUMENT;
+    if (!nk_android_bridge_alarm_checkpoint_supported())
+        return NK_ERROR_NOT_RUNNING;
+
+    JNIEnv *env = current_env();
+    if (env == NULL)
+        return NK_ERROR_IO;
+
+    nk_result result = NK_ERROR_IO;
+    jlongArray array = (jlongArray)(*env)->CallStaticObjectMethod(
+        env, bridge.bridge_class, bridge.checkpoint_read, (jint)alarm_id);
+
+    if (clear_exception(env, "alarmCheckpointRead"))
+        goto cleanup;
+    if (array == NULL)
+        return NK_ERROR_NOT_RUNNING;
+
+    jsize length = (*env)->GetArrayLength(env, array);
+    if (clear_exception(env, "checkpoint length") || length != NK_ALARM_CHECKPOINT_FIELDS)
+        goto cleanup;
+
+    jlong java_values[NK_ALARM_CHECKPOINT_FIELDS];
+    (*env)->GetLongArrayRegion(env, array, 0, length, java_values);
+    if (clear_exception(env, "read checkpoint values"))
+        goto cleanup;
+
+    // jlongとint64_tの配列をポインタのキャストで共有せず、値ごとにコピーする。
+    int64_t values[NK_ALARM_CHECKPOINT_FIELDS];
+    for (size_t i = 0; i < NK_ALARM_CHECKPOINT_FIELDS; ++i)
+        values[i] = (int64_t)java_values[i];
+
+    nk_alarm_checkpoint checkpoint;
+    if (nk_alarm_checkpoint_decode(values, NK_ALARM_CHECKPOINT_FIELDS, &checkpoint) &&
+        checkpoint.alarm_id == alarm_id) {
+        *out_checkpoint = checkpoint;
+        result = NK_OK;
+    }
+
+cleanup:
+    if (array != NULL)
+        (*env)->DeleteLocalRef(env, array);
+    return result;
+}
+
+// 8項目をLongArrayで渡し、保存完了のtrueを受け取った場合だけ成功にする。
+nk_result nk_android_bridge_alarm_checkpoint_write(const nk_alarm_checkpoint *checkpoint) {
+    int64_t values[NK_ALARM_CHECKPOINT_FIELDS];
+    if (!nk_alarm_checkpoint_encode(checkpoint, values, NK_ALARM_CHECKPOINT_FIELDS) ||
+        !checkpoint_alarm_id(checkpoint->alarm_id))
+        return NK_ERROR_ARGUMENT;
+    if (!nk_android_bridge_alarm_checkpoint_supported())
+        return NK_ERROR_NOT_RUNNING;
+
+    JNIEnv *env = current_env();
+    if (env == NULL)
+        return NK_ERROR_IO;
+
+    jlongArray array = (*env)->NewLongArray(env, NK_ALARM_CHECKPOINT_FIELDS);
+    if (clear_exception(env, "new checkpoint array") || array == NULL) {
+        if (array != NULL)
+            (*env)->DeleteLocalRef(env, array);
+        return NK_ERROR_MEMORY;
+    }
+
+    nk_result result = NK_ERROR_IO;
+    jlong java_values[NK_ALARM_CHECKPOINT_FIELDS];
+    for (size_t i = 0; i < NK_ALARM_CHECKPOINT_FIELDS; ++i)
+        java_values[i] = (jlong)values[i];
+
+    (*env)->SetLongArrayRegion(env, array, 0, NK_ALARM_CHECKPOINT_FIELDS, java_values);
+    if (clear_exception(env, "write checkpoint values"))
+        goto cleanup;
+
+    jboolean saved = (*env)->CallStaticBooleanMethod(
+        env, bridge.bridge_class, bridge.checkpoint_write, (jint)checkpoint->alarm_id, array);
+    if (!clear_exception(env, "alarmCheckpointWrite") && saved == JNI_TRUE)
+        result = NK_OK;
+
+cleanup:
+    (*env)->DeleteLocalRef(env, array);
+    return result;
 }

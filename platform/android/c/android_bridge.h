@@ -1,11 +1,13 @@
 #ifndef NK_ANDROID_BRIDGE_H
 #define NK_ANDROID_BRIDGE_H
+#include "alarm_control.h"
 #include "alarm_settings.h"
 #include "result.h"
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
 #define NK_ANDROID_DB_KEY_SIZE 32
 
 // 夜間サービスで、マイク使用と音声再生を指定するフラグ。
@@ -95,5 +97,16 @@ nk_result nk_android_bridge_alarm_ringing_stop(int id);
 
 // 現在のUTCミリ秒を取得する。成功時だけ出力を書き換える。
 nk_result nk_android_bridge_alarm_utc_ms(int64_t *out_ms);
+
+// 保存先の読み書きが、両方とも接続されているかを返す。
+bool nk_android_bridge_alarm_checkpoint_supported(void);
+
+// 通常IDをキーに保存値を読む。未接続・記録なしはNOT_RUNNING、破損はIO。
+// 失敗した場合はout_checkpointを変更しない。
+nk_result nk_android_bridge_alarm_checkpoint_read(int alarm_id,
+                                                  nk_alarm_checkpoint *out_checkpoint);
+
+// 保存の完了を待つ。成功を受け取ってからスヌーズ予約を行う。
+nk_result nk_android_bridge_alarm_checkpoint_write(const nk_alarm_checkpoint *checkpoint);
 
 #endif

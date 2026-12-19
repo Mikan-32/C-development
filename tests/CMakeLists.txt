@@ -333,3 +333,11 @@ target_include_directories(nk_android_alarm_runtime_check PRIVATE
 target_compile_definitions(nk_android_alarm_runtime_check PRIVATE
     NK_ANDROID_ALARM_RUNTIME_TEST=1
 )
+
+# 保存値の変換と、不正データを拒否する処理を確認する。
+nk_add_core_test(
+    nk_alarm_checkpoint_codec_check
+    unit/alarm_checkpoint_codec_check.c
+    alarm.checkpoint_codec
+    nk_alarm
+)

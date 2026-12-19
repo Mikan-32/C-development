@@ -2,6 +2,7 @@
 
 #include "alarm_schedule.h"
 
+#include <limits.h>
 #include <stddef.h>
 
 // 停止依頼の成否を記録する。タイマーの確定は呼び出し元で行う。
@@ -269,5 +270,49 @@ bool nk_alarm_control_restore(nk_alarm_control *control, const nk_alarm_checkpoi
                                   .userdata = userdata,
                                   .last_checked_ms = elapsed_now_ms};
 
+    return true;
+}
+
+// ポインタや構造体の余白を含めず、決められた順序で8項目だけを書き出す。
+bool nk_alarm_checkpoint_encode(const nk_alarm_checkpoint *checkpoint, int64_t *out_values,
+                                size_t value_count) {
+    if (out_values == NULL || value_count != NK_ALARM_CHECKPOINT_FIELDS ||
+        !valid_checkpoint(checkpoint))
+        return false;
+
+    const int64_t values[NK_ALARM_CHECKPOINT_FIELDS] = {
+        checkpoint->version,         checkpoint->alarm_id,    checkpoint->state,
+        checkpoint->used_count,      checkpoint->max_count,   checkpoint->snooze_min,
+        checkpoint->deadline_utc_ms, checkpoint->saved_utc_ms};
+
+    for (size_t i = 0; i < NK_ALARM_CHECKPOINT_FIELDS; ++i)
+        out_values[i] = values[i];
+
+    return true;
+}
+
+// intに変換する前に範囲を確認し、全項目が正しい場合だけ出力を更新する。
+bool nk_alarm_checkpoint_decode(const int64_t *values, size_t value_count,
+                                nk_alarm_checkpoint *out_checkpoint) {
+    if (values == NULL || out_checkpoint == NULL || value_count != NK_ALARM_CHECKPOINT_FIELDS)
+        return false;
+
+    for (size_t i = 0; i < 6; ++i)
+        if (values[i] < INT_MIN || values[i] > INT_MAX)
+            return false;
+
+    nk_alarm_checkpoint checkpoint = {.version = (int)values[0],
+                                      .alarm_id = (int)values[1],
+                                      .state = (nk_alarm_state)values[2],
+                                      .used_count = (int)values[3],
+                                      .max_count = (int)values[4],
+                                      .snooze_min = (int)values[5],
+                                      .deadline_utc_ms = values[6],
+                                      .saved_utc_ms = values[7]};
+
+    if (!valid_checkpoint(&checkpoint))
+        return false;
+
+    *out_checkpoint = checkpoint;
     return true;
 }

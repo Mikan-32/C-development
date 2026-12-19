@@ -3,6 +3,8 @@
 
 #include "alarm_timer.h"
 
+#include <stddef.h>
+
 #define NK_ALARM_STOP_RETRY_MS INT64_C(1000)
 
 // 実際の停止・再予約を、呼び出し側から受け取る。
@@ -67,6 +69,16 @@ typedef struct nk_alarm_checkpoint {
     int64_t deadline_utc_ms;
     int64_t saved_utc_ms;
 } nk_alarm_checkpoint;
+
+#define NK_ALARM_CHECKPOINT_FIELDS 8
+
+// 保存用の8項目へ変換する。個数や内容が不正なら出力は変更しない。
+bool nk_alarm_checkpoint_encode(const nk_alarm_checkpoint *checkpoint, int64_t *out_values,
+                                size_t value_count);
+
+// 保存済みの8項目を検証して読み戻す。整数の範囲外や不正な状態は拒否する。
+bool nk_alarm_checkpoint_decode(const int64_t *values, size_t value_count,
+                                nk_alarm_checkpoint *out_checkpoint);
 
 /*
  * 保存先では各項目を個別に読み書きする。構造体のメモリー全体は保存しない。
