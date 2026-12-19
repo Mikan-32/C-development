@@ -133,12 +133,44 @@ static bool stop_ringing(int id, bool cancel_wait, void *userdata) {
     return stopped;
 }
 
-// 専用IDで次回を予約し、現在の鳴動停止まで依頼できた場合だけ成功を返す。
+// 次の状態をコピー上で作り、保存できた場合だけ予約へ進める。
+static bool save_before_snooze(int id, int64_t at_utc_ms) {
+    // 保存先が未接続の間は、従来のプロセス内制御だけで動作する。
+    if (!nk_android_bridge_alarm_checkpoint_supported())
+        return true;
+
+    const nk_alarm_control *control = find_control(id);
+    if (control == NULL)
+        return false;
+
+    nk_alarm_control candidate = *control;
+    if (candidate.timer.alarm.state == NK_ALARM_RINGING &&
+        !nk_alarm_timer_snooze(&candidate.timer, processing_ms))
+        return false;
+    if (candidate.timer.alarm.state != NK_ALARM_SNOOZED)
+        return false;
+
+    // 早着通知の再予約では、既に使用済みの回数を増やさず保存する。
+    if (candidate.timer.deadline_ms < processing_ms)
+        return false;
+    int64_t remaining_ms = candidate.timer.deadline_ms - processing_ms;
+    if (at_utc_ms < remaining_ms)
+        return false;
+
+    // OSへ渡す期限から基準UTCを求め、保存と予約の期限を一致させる。
+    nk_alarm_checkpoint checkpoint;
+    if (!nk_alarm_control_export(&candidate, at_utc_ms - remaining_ms, processing_ms, &checkpoint))
+        return false;
+
+    return check_result(nk_android_bridge_alarm_checkpoint_write(&checkpoint),
+                        "Save before snooze failed", id);
+}
+
+// 保存先の確認後に専用IDで予約し、現在の鳴動停止まで依頼する。
 static bool reserve_snooze(int id, int64_t at_utc_ms, bool snooze_allowed, void *userdata) {
-    (void)id;
     alarm_route *route = userdata;
 
-    if (route->cancel_retry)
+    if (route->cancel_retry || !save_before_snooze(id, at_utc_ms))
         return false;
 
     if (!check_result(nk_android_bridge_alarm_schedule(route->snooze_id, at_utc_ms, snooze_allowed,
