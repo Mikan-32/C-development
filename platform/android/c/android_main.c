@@ -666,10 +666,20 @@ cleanup:
     return exit_code;
 }
 
+// Androidから起動理由を受け取り、アラーム状態の復帰をCの実行制御へ渡す。
 JNIEXPORT void JNICALL Java_io_github_mikan32_nemunoki_platform_NativeBridge_nativeOnLaunch(
     JNIEnv *env, jclass bridge_class, jint reason, jint id) {
     (void)env;
     (void)bridge_class;
+
     (void)__android_log_print(ANDROID_LOG_INFO, NK_LOG_TAG, "Application launched: reason=%d id=%d",
                               (int)reason, (int)id);
+
+    nk_result result = nk_android_alarm_runtime_on_launch((int)reason, (int)id);
+
+    // 保存値なしは予約到来待ちとして扱い、それ以外の失敗だけを記録する。
+    if (result != NK_OK && result != NK_ERROR_NOT_RUNNING)
+        (void)__android_log_print(ANDROID_LOG_WARN, NK_LOG_TAG,
+                                  "Alarm launch recovery failed: id=%d result=%d", (int)id,
+                                  (int)result);
 }

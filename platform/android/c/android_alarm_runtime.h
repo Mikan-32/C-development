@@ -54,4 +54,7 @@ nk_result nk_android_alarm_runtime_restore(int notification_id,
 void nk_android_alarm_runtime_reset_for_test(void);
 #endif
 
+// 通知からの起動を処理する。通常通知は既存の鳴動記録がある場合だけ復元する。
+nk_result nk_android_alarm_runtime_on_launch(int reason, int notification_id);
+
 #endif

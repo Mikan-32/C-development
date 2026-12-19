@@ -338,6 +338,45 @@ static void load_snooze_checkpoint(int index, int notification_id) {
         (void)check_result(result, "Restore stored snooze failed", notification_id);
 }
 
+// 通常アラームの開始時刻と期限を保存し、通知からの復帰で使用する。
+static void save_started_checkpoint(int index) {
+    alarm_route *route = &routes[index];
+    if (!nk_android_bridge_alarm_checkpoint_supported() || !flush_stop_checkpoint(route))
+        return;
+
+    int64_t utc_ms;
+    int64_t elapsed_ms;
+    nk_alarm_checkpoint checkpoint;
+    if (!read_utc_ms(&utc_ms) || nk_android_bridge_alarm_elapsed_ms(&elapsed_ms) != NK_OK ||
+        !nk_alarm_control_export(&controls[index], utc_ms, elapsed_ms, &checkpoint)) {
+        (void)check_result(NK_ERROR_IO, "Export started alarm failed", route->base_id);
+        return;
+    }
+    (void)check_result(nk_android_bridge_alarm_checkpoint_write(&checkpoint),
+                       "Save started alarm failed", route->base_id);
+}
+
+// 通常通知では、有効な鳴動記録だけを復元する。新しい予約の到来は作らない。
+static nk_result load_regular_launch(int index, int notification_id) {
+    if (!nk_android_bridge_alarm_checkpoint_supported())
+        return NK_ERROR_NOT_RUNNING;
+
+    nk_alarm_checkpoint checkpoint;
+    nk_result result = nk_android_bridge_alarm_checkpoint_read(routes[index].base_id, &checkpoint);
+    if (result != NK_OK)
+        return result;
+    if (checkpoint.state != NK_ALARM_RINGING || checkpoint.used_count != 0)
+        return NK_ERROR_NOT_RUNNING;
+
+    int64_t utc_ms;
+    if (!read_utc_ms(&utc_ms))
+        return NK_ERROR_IO;
+    if (checkpoint.deadline_utc_ms <= utc_ms)
+        return NK_ERROR_NOT_RUNNING;
+
+    return restore_checkpoint_locked(index, notification_id, &checkpoint);
+}
+
 // 鳴動を開始する。再鳴動ではstartを呼ばず、使用回数と期限を引き継ぐ。
 static void handle_ring(int index, const nk_alarm_event *event) {
     nk_alarm_control *control = &controls[index];
@@ -406,6 +445,8 @@ static void handle_ring(int index, const nk_alarm_event *event) {
         route->ringing_id = event->alarm_id;
         route->operation_failed = false;
         route->stop_requested = false;
+        if (!is_snooze)
+            save_started_checkpoint(index);
     } else {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "NkAlarm: Start control failed: id=%d",
                      event->alarm_id);
@@ -493,6 +534,33 @@ nk_result nk_android_alarm_runtime_process(void) {
 
     SDL_UnlockMutex(runtime_mutex);
     return result;
+}
+
+// アラーム通知からの起動を処理する。UI操作はメインループへ任せる。
+nk_result nk_android_alarm_runtime_on_launch(int reason, int notification_id) {
+    // NativeBridge.LAUNCH_ALARM = 1。それ以外の起動理由では状態を変更しない。
+    if (reason != 1)
+        return NK_OK;
+
+    int index = route_index(notification_id);
+    if (index < 0)
+        return NK_ERROR_ARGUMENT;
+    if (!lock_runtime())
+        return NK_ERROR_MEMORY;
+
+    alarm_route *route = &routes[index];
+    nk_result result = NK_OK;
+    if (notification_id == route->snooze_id) {
+        int64_t elapsed_ms;
+        result = nk_android_bridge_alarm_elapsed_ms(&elapsed_ms);
+        if (result == NK_OK &&
+            !nk_android_alarm_events_on_scheduled(notification_id, 0, elapsed_ms))
+            result = NK_ERROR_IO;
+    } else if (!route->known && !route->stop_requested && !route->save_pending)
+        result = load_regular_launch(index, notification_id);
+
+    SDL_UnlockMutex(runtime_mutex);
+    return result == NK_OK ? nk_android_alarm_runtime_process() : result;
 }
 
 // 画面からの停止も、通知ボタンと同じ受信箱へ登録する。
