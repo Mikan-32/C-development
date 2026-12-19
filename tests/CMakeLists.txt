@@ -349,3 +349,25 @@ nk_add_core_test(
     sound.noise
     nk_sound
 )
+
+# 音声デバイスなしで、タイマーとフェードの境界を検証する。
+nk_add_core_test(
+    nk_sound_envelope_check
+    unit/sound_envelope_check.c
+    sound.envelope
+    nk_sound
+)
+
+if(TARGET nk_sound_player)
+    # 自動テストではダミーデバイスを使う。
+    nk_add_core_test(
+        nk_sound_player_check
+        unit/sound_player_check.c
+        sound.player
+        nk_sound_player
+    )
+
+    # 実際に音を聞くための手動確認用。CTestからは実行しない。
+    add_executable(nk_sound_preview manual/sound_preview.c)
+    target_link_libraries(nk_sound_preview PRIVATE nk_sound_player nk_options)
+endif()
