@@ -371,3 +371,14 @@ if(TARGET nk_sound_player)
     add_executable(nk_sound_preview manual/sound_preview.c)
     target_link_libraries(nk_sound_preview PRIVATE nk_sound_player nk_options)
 endif()
+
+# サウンド欄の操作と、再生状態・終了処理を確認する。
+if(TARGET nk_ui AND TARGET nk_sound_player)
+    nk_add_core_test(
+        nk_ui_sound_check
+        unit/ui/test_ui_sound.c
+        ui.sound
+        nk_ui
+        SDL3::SDL3
+    )
+endif()

@@ -8,6 +8,8 @@ add_library(nk_ui STATIC
     nk_theme.c
     nk_ux7.c
     nk_ux7.h
+    ui_sound.c
+    ui_sound.h
     nk_app_state.c
     nk_app_state.h
     scr_home.c
@@ -36,6 +38,7 @@ target_link_libraries(nk_ui
         nk_events
         nk_analysis
     PRIVATE
+        nk_sound_player
         SDL3::SDL3
         nk_options
 )

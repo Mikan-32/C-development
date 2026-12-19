@@ -1,0 +1,337 @@
+#include "ui_sound.h"
+
+#include "sound_player.h"
+#include "ui_internal.h"
+
+#include <SDL3/SDL.h>
+#include <stdint.h>
+#include <string.h>
+
+// 配列番号をそのまま音源番号にせず、ノイズの種類を明示して対応させる。
+static const struct {
+  const char *name;
+  int kind;
+} s_sources[] = {{"ホワイトノイズ", NK_SOUND_NOISE_WHITE},
+                 {"雨", -1},
+                 {"ピンクノイズ", NK_SOUND_NOISE_PINK},
+                 {"波", -1},
+                 {"音楽", -1},
+                 {"ブラウンノイズ", NK_SOUND_NOISE_BROWN},
+                 {"川", -1}};
+
+static const char *const s_timer_names[] = {"15分", "30分", "60分", "朝まで"};
+
+static const uint64_t s_durations[] = {UINT64_C(900000), UINT64_C(1800000),
+                                       UINT64_C(3600000), 0};
+
+static nk_sound_player *s_player;
+static nk_sound_player_state s_state;
+static lv_timer_t *s_update_timer;
+
+static nk_sound_noise_kind s_kind = NK_SOUND_NOISE_WHITE;
+static int s_volume = 45;
+static int s_timer_index = 1;
+static bool s_failed;
+
+// 画面の参照だけを保持する。画面の削除時に消し、再生状態とは分ける。
+static struct {
+  lv_obj_t *card;
+  lv_obj_t *tiles[7];
+  lv_obj_t *captions[7];
+  lv_obj_t *toggle;
+  lv_obj_t *volume;
+  lv_obj_t *timers[4];
+  lv_obj_t *status;
+} s_view;
+
+// 再生状態を部品に反映する。画面全体は作り直さず、スクロール位置を保つ。
+static void render_state(void) {
+  if (s_view.card == NULL)
+    return;
+
+  for (int i = 0; i < 7; ++i) {
+    bool selected = s_sources[i].kind == (int)s_kind;
+
+    lv_obj_set_style_bg_color(s_view.tiles[i], selected ? NK_SELECT : NK_CARD_2,
+                              0);
+    lv_obj_set_style_border_width(s_view.tiles[i], selected ? 2 : 0, 0);
+
+    const char *caption = "";
+
+    if (s_sources[i].kind < 0)
+      caption = "準備中";
+    else if (selected)
+      caption = s_state.playing
+                    ? (s_state.fading ? "終了に向けて音量調整中" : "再生中")
+                    : "選択中";
+
+    lv_label_set_text(s_view.captions[i], caption);
+  }
+
+  lv_label_set_text(lv_obj_get_child(s_view.toggle, 0),
+                    s_state.playing ? "停止" : "再生");
+
+  for (int i = 0; i < 4; ++i) {
+    bool selected = i == s_timer_index;
+
+    lv_obj_set_style_bg_color(s_view.timers[i],
+                              selected ? NK_SELECT : NK_CARD_2, 0);
+    lv_obj_set_style_border_width(s_view.timers[i], selected ? 2 : 0, 0);
+  }
+
+  const char *status = "停止中";
+
+  if (s_failed)
+    status = "音声の操作に失敗しました。もう一度お試しください。";
+  else if (s_state.playing)
+    status = s_volume == 0 ? "音量0・再生中"
+                           : (s_state.fading ? "フェードアウト中" : "再生中");
+
+  lv_label_set_text(s_view.status, status);
+}
+
+// 操作に失敗したときは音声を閉じ、画面を停止状態にそろえる。
+static void fail_sound(void) {
+  SDL_Log("Sound operation failed: %s", SDL_GetError());
+
+  nk_sound_player_destroy(s_player);
+  s_player = NULL;
+
+  memset(&s_state, 0, sizeof(s_state));
+  s_failed = true;
+}
+
+// デバイスの実際の状態を取り込み、非同期の再生失敗も確認する。
+static void read_state(void) {
+  if (s_player == NULL)
+    return;
+
+  if (!nk_sound_player_update(s_player, &s_state) || s_state.failed)
+    fail_sound();
+}
+
+// 画面を離れている間も終了を確認する。
+// この処理と画面操作は、同じSDLメインスレッドで実行する。
+static void on_update(lv_timer_t *timer) {
+  (void)timer;
+
+  bool was_playing = s_state.playing;
+  bool was_fading = s_state.fading;
+  bool was_failed = s_failed;
+
+  read_state();
+
+  if (was_playing != s_state.playing || was_fading != s_state.fading ||
+      was_failed != s_failed)
+    render_state();
+}
+
+// 初回操作でだけデバイスを作る。
+// 音源やタイマーの変更時は、その時点から再生し直す。
+static bool start_sound(nk_sound_noise_kind kind, int timer_index) {
+  if (s_update_timer == NULL)
+    s_update_timer = lv_timer_create(on_update, 250, NULL);
+
+  if (s_update_timer == NULL) {
+    s_failed = true;
+    return false;
+  }
+
+  if (s_player == NULL)
+    s_player = nk_sound_player_create();
+
+  if (s_player == NULL ||
+      !nk_sound_player_set_volume(s_player, (float)s_volume / 100.0f) ||
+      !nk_sound_player_play_noise(s_player, kind, (uint32_t)SDL_GetTicks(),
+                                  s_durations[timer_index])) {
+    fail_sound();
+    return false;
+  }
+
+  s_kind = kind;
+  s_timer_index = timer_index;
+  s_failed = false;
+
+  read_state();
+  return !s_failed;
+}
+
+// 再生中なら停止し、停止中なら選択した音源を最初から再生する。
+static void on_toggle(lv_event_t *event) {
+  (void)event;
+
+  read_state();
+
+  if (s_state.playing) {
+    if (!nk_sound_player_stop(s_player))
+      fail_sound();
+
+    read_state();
+  } else
+    (void)start_sound(s_kind, s_timer_index);
+
+  render_state();
+}
+
+// 選んだノイズを反映する。停止中の音源選択だけでは音を出さない。
+static void on_source(lv_event_t *event) {
+  nk_sound_noise_kind kind =
+      (nk_sound_noise_kind)(intptr_t)lv_event_get_user_data(event);
+
+  read_state();
+
+  if (s_state.playing && s_kind != kind)
+    (void)start_sound(kind, s_timer_index);
+  else {
+    s_kind = kind;
+    s_failed = false;
+  }
+
+  render_state();
+}
+
+// 音量だけを更新する。音源やタイマーを再開し直さない。
+static void on_volume(lv_event_t *event) {
+  int volume = lv_slider_get_value(lv_event_get_target_obj(event));
+
+  if (s_player != NULL &&
+      !nk_sound_player_set_volume(s_player, (float)volume / 100.0f)) {
+    fail_sound();
+    lv_slider_set_value(s_view.volume, s_volume, LV_ANIM_OFF);
+  } else
+    s_volume = volume;
+
+  render_state();
+}
+
+// タイマーを切り替える。
+// 再生中に変えた場合は、変更時点から数え直す。
+static void on_timer(lv_event_t *event) {
+  int index = (int)(intptr_t)lv_event_get_user_data(event);
+
+  read_state();
+
+  if (s_state.playing && index != s_timer_index)
+    (void)start_sound(s_kind, index);
+  else
+    s_timer_index = index;
+
+  render_state();
+}
+
+// 画面だけが消えたときは参照を捨てる。
+// 音声と更新用タイマーは残し、別の画面でも再生を続ける。
+static void on_card_deleted(lv_event_t *event) {
+  if (lv_event_get_target_obj(event) == s_view.card)
+    memset(&s_view, 0, sizeof(s_view));
+}
+
+// 音源の一覧を作り、素材がない選択肢は操作できない表示にする。
+static void build_sources(lv_obj_t *card) {
+  lv_obj_t *grid = nk_box(card, LV_FLEX_FLOW_ROW_WRAP);
+  lv_obj_set_style_pad_row(grid, 8, 0);
+
+  for (int i = 0; i < 7; ++i) {
+    lv_obj_t *tile = nk_box(grid, LV_FLEX_FLOW_COLUMN);
+    s_view.tiles[i] = tile;
+
+    lv_obj_set_size(tile, (NK_CARD_INNER_W - 8) / 2, 70);
+    lv_obj_set_flex_align(tile, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START,
+                          LV_FLEX_ALIGN_START);
+
+    lv_obj_set_style_pad_hor(tile, 12, 0);
+    lv_obj_set_style_radius(tile, 12, 0);
+    lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(tile, NK_BRAND, 0);
+
+    nk_text(tile, s_sources[i].name, NK_FS_BODY, true, NK_INK);
+
+    s_view.captions[i] = nk_text(tile, "", NK_FS_CAPTION, false, NK_INK_2);
+
+    lv_obj_set_width(s_view.captions[i], LV_PCT(100));
+    lv_label_set_long_mode(s_view.captions[i], LV_LABEL_LONG_MODE_WRAP);
+
+    if (s_sources[i].kind >= 0) {
+      lv_obj_set_clickable(tile, true);
+      lv_obj_add_event_cb(tile, on_source, LV_EVENT_CLICKED,
+                          (void *)(intptr_t)s_sources[i].kind);
+    } else
+      lv_obj_add_state(tile, LV_STATE_DISABLED);
+  }
+}
+
+// 再生・停止ボタンと音量スライダーを作る。
+static void build_controls(lv_obj_t *card) {
+  lv_obj_t *row = nk_box(card, LV_FLEX_FLOW_ROW);
+
+  s_view.toggle = nk_button(row, "再生", true);
+  lv_obj_set_width(s_view.toggle, 76);
+  lv_obj_add_event_cb(s_view.toggle, on_toggle, LV_EVENT_CLICKED, NULL);
+
+  nk_text(row, "音量", NK_FS_SMALL, false, NK_INK_2);
+
+  s_view.volume = lv_slider_create(row);
+  lv_obj_set_height(s_view.volume, 6);
+  lv_obj_set_flex_grow(s_view.volume, 1);
+
+  lv_slider_set_range(s_view.volume, 0, 100);
+  lv_slider_set_value(s_view.volume, s_volume, LV_ANIM_OFF);
+
+  lv_obj_set_style_bg_color(s_view.volume, NK_CARD_2, LV_PART_MAIN);
+  lv_obj_set_style_bg_color(s_view.volume, NK_BRAND, LV_PART_INDICATOR);
+  lv_obj_set_style_bg_color(s_view.volume, NK_INK, LV_PART_KNOB);
+
+  lv_obj_add_event_cb(s_view.volume, on_volume, LV_EVENT_VALUE_CHANGED, NULL);
+}
+
+// 同じ選択値を保ちながら、カードを組み立て直す。
+void nk_ui_sound_build_card(lv_obj_t *parent) {
+  read_state();
+
+  lv_obj_t *card = nk_card(parent);
+  s_view.card = card;
+
+  lv_obj_add_event_cb(card, on_card_deleted, LV_EVENT_DELETE, NULL);
+
+  nk_card_title(card, "入眠サウンド", NULL);
+
+  build_sources(card);
+  build_controls(card);
+
+  lv_obj_t *timers = nk_box(card, LV_FLEX_FLOW_ROW);
+
+  for (int i = 0; i < 4; ++i) {
+    s_view.timers[i] = nk_chip(timers, s_timer_names[i], false);
+
+    lv_obj_set_style_border_color(s_view.timers[i], NK_BRAND, 0);
+    lv_obj_set_clickable(s_view.timers[i], true);
+
+    lv_obj_add_event_cb(s_view.timers[i], on_timer, LV_EVENT_CLICKED,
+                        (void *)(intptr_t)i);
+  }
+
+  s_view.status = nk_wrap_text(card, "", NK_FS_SMALL, false, NK_INK_2);
+
+  nk_wrap_text(card,
+               "タイマーは音源・時間の変更時から数え直します。"
+               "朝までを選んだ場合は、起床時に止めてください。",
+               NK_FS_CAPTION, false, NK_INK_3);
+
+  render_state();
+}
+
+// LVGLを終了する前にタイマーを消し、SDLを終了する前に音声を閉じる。
+void nk_ui_sound_shutdown(void) {
+  if (s_update_timer != NULL)
+    lv_timer_delete(s_update_timer);
+
+  s_update_timer = NULL;
+
+  nk_sound_player_destroy(s_player);
+  s_player = NULL;
+
+  memset(&s_state, 0, sizeof(s_state));
+  s_failed = false;
+
+  render_state();
+}

@@ -6,6 +6,7 @@
 #include "nk_widgets.h"
 #include "ui_alarm.h"
 #include "ui_internal.h"
+#include "ui_sound.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -87,83 +88,19 @@ static void on_open_fsi_settings_clicked(lv_event_t *event) {
   nk_ui_refresh();
 }
 
-// 実機用の操作が未登録の場合に、mainの計測開始処理を使う。
+// 実機用の操作が未登録の場合に、既存の計測開始処理を使う。
 static void on_start_tracking_clicked(lv_event_t *event) {
   (void)event;
+
   (void)nk_curtain_init();
   (void)nk_automode_init();
 
-  // mainの自動モードに、就寝開始時のカーテン操作を依頼する。
+  // 就寝開始時のカーテン操作を、自動モードへ依頼する。
   (void)nk_automode_on_sleep_start_async();
 
+  // 計測を開始し、計測中の画面へ移動する。
   nk_app_state_start_tracking();
   nk_ui_open(NK_UI_TRACKING);
-}
-
-// 入眠サウンドの選択肢を表示する。再生状態は既存の見本表示を保持する。
-static void sound_tiles(lv_obj_t *card) {
-  static const char *const sounds[] = {
-      "ホワイトノイズ", "雨", "ピンクノイズ", "波", "音楽", "ブラウンノイズ"};
-
-  const int playing = 1;
-
-  lv_obj_t *grid = nk_box(card, LV_FLEX_FLOW_ROW_WRAP);
-  lv_obj_set_style_pad_row(grid, 8, 0);
-
-  for (int i = 0; i < 6; i++) {
-    bool selected = i == playing;
-
-    lv_obj_t *tile = nk_box(grid, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_size(tile, (NK_CARD_INNER_W - 8) / 2, 56);
-    lv_obj_set_flex_align(tile, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START,
-                          LV_FLEX_ALIGN_START);
-    lv_obj_set_style_pad_hor(tile, 14, 0);
-    lv_obj_set_style_pad_row(tile, 0, 0);
-    lv_obj_set_style_radius(tile, 12, 0);
-    lv_obj_set_style_bg_color(tile, selected ? NK_SELECT : NK_CARD_2, 0);
-    lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(tile, selected ? 2 : 0, 0);
-    lv_obj_set_style_border_color(tile, NK_BRAND, 0);
-
-    nk_text(tile, sounds[i], NK_FS_BODY, true, NK_INK);
-
-    if (selected)
-      nk_text(tile, "再生中", NK_FS_CAPTION, false, NK_BRAND);
-  }
-}
-
-// 再生ボタン・音量・タイマーの表示部品を作る。
-static void player(lv_obj_t *card) {
-  lv_obj_t *row = nk_box(card, LV_FLEX_FLOW_ROW);
-  lv_obj_set_style_pad_column(row, 14, 0);
-
-  lv_obj_t *pause = nk_rect(row, 52, 52, NK_BRAND, LV_RADIUS_CIRCLE);
-  lv_obj_t *pause_label =
-      nk_text(pause, LV_SYMBOL_PAUSE, NK_FS_TITLE, true, NK_BRAND_INK);
-
-  lv_obj_set_style_text_font(pause_label, &lv_font_montserrat_20, 0);
-  lv_obj_center(pause_label);
-
-  lv_obj_t *volume_label =
-      nk_text(row, LV_SYMBOL_VOLUME_MID, NK_FS_BODY, false, NK_INK_2);
-  lv_obj_set_style_text_font(volume_label, &lv_font_montserrat_16, 0);
-
-  lv_obj_t *volume = lv_slider_create(row);
-  lv_obj_set_height(volume, 6);
-  lv_obj_set_flex_grow(volume, 1);
-  lv_slider_set_value(volume, 45, LV_ANIM_OFF);
-  lv_obj_set_style_bg_color(volume, NK_CARD_2, LV_PART_MAIN);
-  lv_obj_set_style_bg_color(volume, NK_BRAND, LV_PART_INDICATOR);
-  lv_obj_set_style_bg_color(volume, NK_INK, LV_PART_KNOB);
-
-  lv_obj_t *timers = nk_box(card, LV_FLEX_FLOW_ROW);
-  lv_obj_set_flex_align(timers, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
-                        LV_FLEX_ALIGN_CENTER);
-
-  nk_chip(timers, "15分", false);
-  nk_chip(timers, "30分", true);
-  nk_chip(timers, "60分", false);
-  nk_chip(timers, "朝まで", false);
 }
 
 // 電池・許可・入眠サウンド・保存済みアラーム設定を表示する。
@@ -245,11 +182,8 @@ void nk_build_night(lv_obj_t *page) {
   check_line(check, LV_SYMBOL_WARNING, NK_WARN,
              "枕元のマットレスの上に置いてください");
 
-  lv_obj_t *sound = nk_card(page);
-  lv_obj_set_style_pad_row(sound, 12, 0);
-  nk_card_title(sound, "入眠サウンド", "タイマー 30分");
-  sound_tiles(sound);
-  player(sound);
+  // 固定表示ではなく、実際に操作できるサウンド欄を表示する。
+  nk_ui_sound_build_card(page);
 
   (void)nk_curtain_init();
   (void)nk_automode_init();
@@ -286,9 +220,12 @@ void nk_build_night(lv_obj_t *page) {
 // 起床操作を自動モードへ通知し、計測終了後の画面へ移動する。
 static void on_wake_long_pressed(lv_event_t *event) {
   (void)event;
+
+  // 起床したら、時間制限なしで再生している音も終了する。
+  nk_ui_sound_shutdown();
+
   (void)nk_curtain_init();
   (void)nk_automode_init();
-
   // mainの自動モードに、起床時のカーテン操作を依頼する。
   (void)nk_automode_on_wake_up_async();
 

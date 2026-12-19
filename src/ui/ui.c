@@ -10,6 +10,8 @@
 #include "ui_alarm.h"
 #include "ui_alarm_ringing.h"
 #include "ui_internal.h"
+#include "ui_sound.h"
+
 #include <SDL3/SDL.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -323,6 +325,7 @@ void nk_ui_init(void) {
 
 // UIと接続先を解除し、状態管理・自動モード・カーテンを終了する。
 void nk_ui_deinit(void) {
+  nk_ui_sound_shutdown(); // 画面やSDLを解放する前に、音声と更新用タイマーを終了する。
   nk_modal_close();
   nk_ui_alarm_ringing_reset();
   nk_ui_set_platform_actions(NULL);
