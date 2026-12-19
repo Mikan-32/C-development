@@ -2,6 +2,7 @@
 #define NK_ANDROID_ALARM_RUNTIME_H
 
 #include "alarm.h"
+#include "alarm_control.h"
 #include "alarm_settings.h"
 #include "result.h"
 
@@ -31,7 +32,7 @@ nk_result nk_android_alarm_runtime_process(void);
 // 指定したIDの停止操作を登録して処理する。実行結果はsnapshotで確認する。
 nk_result nk_android_alarm_runtime_stop(int alarm_id);
 
-// 鳴動中の状態をコピーする。鳴動がなければ停止状態を返す。
+// 鳴動中を優先し、次にスヌーズ待ちの状態をコピーする。
 void nk_android_alarm_runtime_snapshot(nk_android_alarm_snapshot *out_snapshot);
 
 // スヌーズを登録して処理する。実行結果はsnapshotで確認する。
@@ -39,5 +40,18 @@ nk_result nk_android_alarm_runtime_snooze(int alarm_id);
 
 // 手動・自動モードと、それぞれのスヌーズ用の予約IDかを確認する。
 bool nk_android_alarm_runtime_accepts_id(int alarm_id);
+
+// 通常ID・スヌーズIDのどちらからでも、通常IDを持つ保存値を書き出す。
+nk_result nk_android_alarm_runtime_export(int alarm_id, nk_alarm_checkpoint *out_checkpoint);
+
+// 既存の予約・通知に対応する保存値を、未初期化の制御へ一度だけ復元する。
+// 新しい通常アラームの到来では呼ばない。復元後はprocessで期限を確認する。
+nk_result nk_android_alarm_runtime_restore(int notification_id,
+                                           const nk_alarm_checkpoint *checkpoint);
+
+#if defined(NK_ANDROID_ALARM_RUNTIME_TEST)
+// 単体テスト専用。実際の起動・画面復帰では呼ばない。
+void nk_android_alarm_runtime_reset_for_test(void);
+#endif
 
 #endif

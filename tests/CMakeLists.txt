@@ -310,3 +310,26 @@ nk_add_core_test(
     alarm.checkpoint
     nk_alarm
 )
+
+nk_add_core_test(
+    nk_android_alarm_runtime_check
+    unit/android_alarm_runtime_check.c
+    platform.android_alarm_runtime
+    nk_alarm
+    SDL3::SDL3
+)
+
+target_sources(nk_android_alarm_runtime_check PRIVATE
+    "${PROJECT_SOURCE_DIR}/platform/android/c/android_alarm_runtime.c"
+    "${PROJECT_SOURCE_DIR}/platform/android/c/android_alarm_events.c"
+)
+
+target_include_directories(nk_android_alarm_runtime_check PRIVATE
+    "${PROJECT_SOURCE_DIR}/platform/android/c"
+    "${PROJECT_SOURCE_DIR}/src/common"
+    "${PROJECT_SOURCE_DIR}/src/automode"
+)
+
+target_compile_definitions(nk_android_alarm_runtime_check PRIVATE
+    NK_ANDROID_ALARM_RUNTIME_TEST=1
+)

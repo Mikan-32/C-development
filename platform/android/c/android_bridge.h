@@ -37,7 +37,7 @@ typedef struct nk_android_alarm_clock {
     int64_t weekend_ms[7];
 } nk_android_alarm_clock;
 
-// 同じ日時・タイムゾーンの候補を取得する。未接続ならNK_ERROR_NOT_RUNNINGを返す。
+// 同じ日時・タイムゾーンの候補をCで作る。成功時だけ出力を書き換える。
 nk_result nk_android_bridge_alarm_clock(const nk_alarm_settings *settings,
                                         nk_android_alarm_clock *out_clock);
 
@@ -92,5 +92,8 @@ nk_result nk_android_bridge_alarm_elapsed_ms(int64_t *out_ms);
 
 // 既存のKotlin関数へ鳴動停止を依頼する。NK_OKはJNI呼び出しの完了を表す。
 nk_result nk_android_bridge_alarm_ringing_stop(int id);
+
+// 現在のUTCミリ秒を取得する。成功時だけ出力を書き換える。
+nk_result nk_android_bridge_alarm_utc_ms(int64_t *out_ms);
 
 #endif

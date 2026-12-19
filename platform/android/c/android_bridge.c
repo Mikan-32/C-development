@@ -832,3 +832,19 @@ nk_result nk_android_bridge_alarm_ringing_stop(int id) {
 
     return clear_exception(env, "alarmRingingStop") ? NK_ERROR_IO : NK_OK;
 }
+
+// 現在のUTCミリ秒を取得し、範囲を確認してから結果を書き込む。
+nk_result nk_android_bridge_alarm_utc_ms(int64_t *out_ms) {
+    if (out_ms == NULL)
+        return NK_ERROR_ARGUMENT;
+
+    struct timespec now;
+
+    if (clock_gettime(CLOCK_REALTIME, &now) != 0 || now.tv_sec < 0 || now.tv_nsec < 0 ||
+        now.tv_nsec >= 1000000000L || (uint64_t)now.tv_sec > (uint64_t)((INT64_MAX - 999) / 1000))
+        return NK_ERROR_IO;
+
+    *out_ms = (int64_t)now.tv_sec * INT64_C(1000) + now.tv_nsec / INT64_C(1000000);
+
+    return NK_OK;
+}
