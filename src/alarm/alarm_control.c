@@ -148,3 +148,126 @@ bool nk_alarm_control_update(nk_alarm_control *control, int64_t now_ms, bool *ou
     *out_changed = true;
     return true;
 }
+
+// 保存形式・状態・使用回数・期限の範囲を検証する。
+static bool valid_checkpoint(const nk_alarm_checkpoint *checkpoint) {
+    if (checkpoint == NULL || checkpoint->version != NK_ALARM_CHECKPOINT_VERSION ||
+        checkpoint->alarm_id < 1 || checkpoint->alarm_id > 99999 || checkpoint->max_count < 0 ||
+        checkpoint->max_count > 5 || checkpoint->used_count < 0 ||
+        checkpoint->used_count > checkpoint->max_count ||
+        (checkpoint->snooze_min != 5 && checkpoint->snooze_min != 10 &&
+         checkpoint->snooze_min != 15) ||
+        checkpoint->saved_utc_ms < 0 || checkpoint->deadline_utc_ms < 0)
+        return false;
+
+    if (checkpoint->state == NK_ALARM_STOPPED)
+        return checkpoint->deadline_utc_ms == 0;
+
+    if (checkpoint->state != NK_ALARM_RINGING && checkpoint->state != NK_ALARM_SNOOZED)
+        return false;
+
+    if (checkpoint->state == NK_ALARM_SNOOZED && checkpoint->used_count == 0)
+        return false;
+
+    int64_t maximum_ms = checkpoint->state == NK_ALARM_RINGING
+                             ? NK_ALARM_RING_TIMEOUT_MS
+                             : (int64_t)checkpoint->snooze_min * NK_ALARM_MINUTE_MS;
+
+    return checkpoint->deadline_utc_ms <= checkpoint->saved_utc_ms ||
+           checkpoint->deadline_utc_ms - checkpoint->saved_utc_ms <= maximum_ms;
+}
+
+// 経過時間の期限をUTCへ変換し、保存用の値だけを書き出す。
+bool nk_alarm_control_export(const nk_alarm_control *control, int64_t utc_now_ms,
+                             int64_t elapsed_now_ms, nk_alarm_checkpoint *out_checkpoint) {
+    if (control == NULL || out_checkpoint == NULL || utc_now_ms < 0 || elapsed_now_ms < 0 ||
+        elapsed_now_ms < control->last_checked_ms || elapsed_now_ms < control->timer.last_ms)
+        return false;
+
+    nk_alarm_checkpoint checkpoint = {.version = NK_ALARM_CHECKPOINT_VERSION,
+                                      .alarm_id = control->alarm_id,
+                                      .state = control->timer.alarm.state,
+                                      .used_count = control->timer.alarm.used_count,
+                                      .max_count = control->timer.alarm.max_count,
+                                      .snooze_min = control->timer.snooze_min,
+                                      .saved_utc_ms = utc_now_ms};
+
+    if (checkpoint.state != NK_ALARM_STOPPED) {
+        int64_t deadline_ms = control->timer.deadline_ms;
+
+        if (deadline_ms < 0)
+            return false;
+
+        if (deadline_ms >= elapsed_now_ms) {
+            int64_t remaining_ms = deadline_ms - elapsed_now_ms;
+
+            if (utc_now_ms > INT64_MAX - remaining_ms)
+                return false;
+
+            checkpoint.deadline_utc_ms = utc_now_ms + remaining_ms;
+        } else {
+            int64_t late_ms = elapsed_now_ms - deadline_ms;
+
+            if (utc_now_ms < late_ms)
+                return false;
+
+            checkpoint.deadline_utc_ms = utc_now_ms - late_ms;
+        }
+    }
+
+    if (!valid_checkpoint(&checkpoint))
+        return false;
+
+    *out_checkpoint = checkpoint;
+    return true;
+}
+
+// 保存されたUTC期限を、新しい経過時間の基準へ変換して復元する。
+bool nk_alarm_control_restore(nk_alarm_control *control, const nk_alarm_checkpoint *checkpoint,
+                              int64_t utc_now_ms, int64_t elapsed_now_ms,
+                              const nk_alarm_control_ops *ops, void *userdata) {
+    if (control == NULL || !valid_checkpoint(checkpoint) || ops == NULL || ops->stop == NULL ||
+        utc_now_ms < checkpoint->saved_utc_ms || elapsed_now_ms < 0 ||
+        control->timer.alarm.state != NK_ALARM_STOPPED ||
+        elapsed_now_ms < control->last_checked_ms || elapsed_now_ms < control->timer.last_ms)
+        return false;
+
+    nk_alarm_timer timer = {.alarm = {.state = checkpoint->state,
+                                      .used_count = checkpoint->used_count,
+                                      .max_count = checkpoint->max_count},
+                            .snooze_min = checkpoint->snooze_min,
+                            .last_ms = elapsed_now_ms};
+
+    if (timer.alarm.state != NK_ALARM_STOPPED) {
+        int64_t remaining_ms = 0;
+
+        if (checkpoint->deadline_utc_ms > utc_now_ms)
+            remaining_ms = checkpoint->deadline_utc_ms - utc_now_ms;
+
+        else if (timer.alarm.state == NK_ALARM_SNOOZED) {
+            int64_t late_ms = utc_now_ms - checkpoint->deadline_utc_ms;
+
+            if (late_ms < NK_ALARM_RING_TIMEOUT_MS)
+                remaining_ms = NK_ALARM_RING_TIMEOUT_MS - late_ms;
+
+            timer.alarm.state = NK_ALARM_RINGING;
+        }
+
+        if (elapsed_now_ms > INT64_MAX - remaining_ms)
+            return false;
+
+        timer.deadline_ms = elapsed_now_ms + remaining_ms;
+
+        if (timer.alarm.state == NK_ALARM_SNOOZED &&
+            timer.deadline_ms > INT64_MAX - NK_ALARM_RING_TIMEOUT_MS)
+            return false;
+    }
+
+    *control = (nk_alarm_control){.timer = timer,
+                                  .alarm_id = checkpoint->alarm_id,
+                                  .ops = *ops,
+                                  .userdata = userdata,
+                                  .last_checked_ms = elapsed_now_ms};
+
+    return true;
+}

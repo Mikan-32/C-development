@@ -303,3 +303,10 @@ nk_add_core_test(
     alarm.calendar
     nk_alarm
 )
+
+nk_add_core_test(
+    nk_alarm_checkpoint_check
+    unit/alarm_checkpoint_check.c
+    alarm.checkpoint
+    nk_alarm
+)

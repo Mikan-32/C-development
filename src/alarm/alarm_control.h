@@ -54,4 +54,36 @@ bool nk_alarm_control_snooze(nk_alarm_control *control, int64_t utc_now_ms, int6
 // 自動停止の失敗後でも、手動のstopは待たずに呼び出せる。
 bool nk_alarm_control_update(nk_alarm_control *control, int64_t now_ms, bool *out_changed);
 
+#define NK_ALARM_CHECKPOINT_VERSION 1
+
+// 保存先へ渡す値だけを保持し、ポインタや経過時間の基準は保存しない。
+typedef struct nk_alarm_checkpoint {
+    int version;
+    int alarm_id;
+    nk_alarm_state state;
+    int used_count;
+    int max_count;
+    int snooze_min;
+    int64_t deadline_utc_ms;
+    int64_t saved_utc_ms;
+} nk_alarm_checkpoint;
+
+/*
+ * 保存先では各項目を個別に読み書きする。構造体のメモリー全体は保存しない。
+ * UTCと経過時間は、同じ時点で取得した値を渡す。
+ * 復元先は停止中のオブジェクトとし、opsとuserdataを改めて接続する。
+ * 現在のUTCが保存時刻より前なら復元しない。
+ * 復元直後にupdateを呼び、期限切れの停止を処理する。
+ * 両関数とも、失敗した場合は出力先を変更しない。
+ */
+
+// 使用回数・設定・UTCの期限を、保存用の値へ書き出す。
+bool nk_alarm_control_export(const nk_alarm_control *control, int64_t utc_now_ms,
+                             int64_t elapsed_now_ms, nk_alarm_checkpoint *out_checkpoint);
+
+// 保存値を検証し、新しい経過時間の基準で状態と期限を復元する。
+bool nk_alarm_control_restore(nk_alarm_control *control, const nk_alarm_checkpoint *checkpoint,
+                              int64_t utc_now_ms, int64_t elapsed_now_ms,
+                              const nk_alarm_control_ops *ops, void *userdata);
+
 #endif
