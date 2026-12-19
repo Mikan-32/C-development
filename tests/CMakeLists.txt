@@ -341,3 +341,11 @@ nk_add_core_test(
     alarm.checkpoint_codec
     nk_alarm
 )
+
+# 生成ノイズの連続性・出力範囲・種類ごとの性質を確認する。
+nk_add_core_test(
+    nk_sound_noise_check
+    unit/sound_noise_check.c
+    sound.noise
+    nk_sound
+)
