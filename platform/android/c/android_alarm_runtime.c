@@ -2,9 +2,11 @@
 
 #include "alarm_control.h"
 #include "alarm_schedule.h"
+#include "android_accel.h"
 #include "android_alarm_events.h"
 #include "android_alarm_schedule.h"
 #include "android_bridge.h"
+#include "android_night_service.h"
 #include "automode.h"
 
 #include <SDL3/SDL_log.h>
@@ -26,6 +28,12 @@ typedef struct alarm_route {
     bool save_pending;
     int64_t save_retry_at_ms;
     nk_alarm_checkpoint stop_checkpoint;
+
+    // 手動停止の意図と、同じ回の終了処理を二重に行わないための状態。
+    bool wake_requested;
+    bool stop_effect_pending;
+    bool stop_effect_done;
+    int64_t notice_retry_at_ms;
 } alarm_route;
 
 static alarm_route routes[2] = {{.base_id = NK_ANDROID_USER_ALARM_ID,
@@ -195,9 +203,48 @@ static bool stop_ringing(int id, bool cancel_wait, void *userdata) {
     // 取り消しや保存が失敗していても、現在の鳴動停止は依頼する。
     bool stopped = check_result(nk_android_bridge_alarm_ringing_stop(route->ringing_id),
                                 "Stop ringing failed", route->ringing_id);
-    if (stopped && cancelled)
+    if (stopped && cancelled) {
         route->operation_failed = false;
+
+        if (!route->stop_effect_done)
+            route->stop_effect_pending = true;
+    }
+
     return stopped && cancelled;
+}
+
+// 停止状態が確定してから、手動停止の計測終了か自動停止のお知らせを一度だけ行う。
+static void finish_stop_effect(int index) {
+    alarm_route *route = &routes[index];
+
+    if (!route->stop_effect_pending || route->stop_effect_done ||
+        controls[index].timer.alarm.state != NK_ALARM_STOPPED || route->pending ||
+        route->cancel_retry)
+        return;
+
+    if (route->wake_requested) {
+        // 要求だけを渡す。保存・サービス解放や音声の操作は各担当スレッドで行う。
+        nk_android_accel_request_alarm_stop();
+        nk_android_bridge_request_playback_stop();
+    } else {
+        if (processing_ms < route->notice_retry_at_ms)
+            return;
+
+        // NOTICE_INFO=0。アラーム通知とは別のお知らせ用の通知を使う。
+        if (!check_result(
+                nk_android_bridge_post_notice(0, route->base_id, "アラームを止めました",
+                                              "10分間操作がなかったため、自動で止めました。"),
+                "Post automatic stop notice failed", route->base_id)) {
+            route->notice_retry_at_ms = processing_ms > INT64_MAX - NK_ALARM_STOP_RETRY_MS
+                                            ? INT64_MAX
+                                            : processing_ms + NK_ALARM_STOP_RETRY_MS;
+            return;
+        }
+    }
+
+    route->stop_effect_pending = false;
+    route->stop_effect_done = true;
+    route->notice_retry_at_ms = 0;
 }
 
 // 次の状態をコピー上で作り、保存できた場合だけ予約へ進める。
@@ -317,6 +364,10 @@ static nk_result restore_checkpoint_locked(int index, int notification_id,
     route->retry_at_ms = 0;
     route->operation_failed = false;
     route->stop_requested = checkpoint->state == NK_ALARM_STOPPED;
+    route->wake_requested = false;
+    route->stop_effect_pending = false;
+    route->stop_effect_done = checkpoint->state == NK_ALARM_STOPPED;
+    route->notice_retry_at_ms = 0;
     if (elapsed_ms > processing_ms)
         processing_ms = elapsed_ms;
     return NK_OK;
@@ -445,6 +496,11 @@ static void handle_ring(int index, const nk_alarm_event *event) {
         route->ringing_id = event->alarm_id;
         route->operation_failed = false;
         route->stop_requested = false;
+        route->wake_requested = false;
+        route->stop_effect_pending = false;
+        route->stop_effect_done = false;
+        route->notice_retry_at_ms = 0;
+
         if (!is_snooze)
             save_started_checkpoint(index);
     } else {
@@ -475,6 +531,8 @@ static void handle_event(const nk_alarm_event *event) {
         handle_ring(index, event);
 
     else if (event->kind == NK_ALARM_EVENT_STOP) {
+        if (!route->stop_effect_done)
+            route->wake_requested = true;
         if (control->timer.alarm.state == NK_ALARM_STOPPED) {
             request_stop_checkpoint(route);
             bool cancelled = true;
@@ -487,6 +545,9 @@ static void handle_event(const nk_alarm_event *event) {
             if (stopped) {
                 route->known = true;
                 route->ringing_id = event->alarm_id;
+
+                if (!route->stop_effect_done)
+                    route->stop_effect_pending = true;
             }
         } else
             (void)nk_alarm_control_stop(control);
@@ -501,7 +562,7 @@ static void handle_event(const nk_alarm_event *event) {
     }
 }
 
-// 受信箱・取り消しの再試行・期限確認を直列に処理する。
+// 受信箱・取り消しの再試行・期限確認と、停止後の処理を直列に実行する。
 nk_result nk_android_alarm_runtime_process(void) {
     if (!lock_runtime())
         return NK_ERROR_MEMORY;
@@ -516,19 +577,25 @@ nk_result nk_android_alarm_runtime_process(void) {
                 break;
 
             handle_event(&event);
+
+            int index = route_index(event.alarm_id);
+            if (index >= 0)
+                finish_stop_effect(index);
         }
 
         for (unsigned int i = 0; i < 2; ++i) {
             if (routes[i].save_pending && processing_ms >= routes[i].save_retry_at_ms)
                 (void)flush_stop_checkpoint(&routes[i]);
+
             if (routes[i].cancel_retry && processing_ms >= routes[i].retry_at_ms)
                 (void)cancel_snooze(&routes[i]);
 
-            if (controls[i].timer.alarm.state == NK_ALARM_STOPPED)
-                continue;
+            if (controls[i].timer.alarm.state != NK_ALARM_STOPPED) {
+                bool changed = false;
+                (void)nk_alarm_control_update(&controls[i], processing_ms, &changed);
+            }
 
-            bool changed = false;
-            (void)nk_alarm_control_update(&controls[i], processing_ms, &changed);
+            finish_stop_effect((int)i);
         }
     }
 
@@ -728,6 +795,10 @@ void nk_android_alarm_runtime_reset_for_test(void) {
         routes[i].save_pending = false;
         routes[i].save_retry_at_ms = 0;
         routes[i].stop_checkpoint = (nk_alarm_checkpoint){0};
+        routes[i].wake_requested = false;
+        routes[i].stop_effect_pending = false;
+        routes[i].stop_effect_done = false;
+        routes[i].notice_retry_at_ms = 0;
     }
 
     processing_ms = 0;

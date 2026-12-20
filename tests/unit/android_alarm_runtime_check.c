@@ -1,6 +1,8 @@
+#include "android_accel.h"
 #include "android_alarm_events.h"
 #include "android_alarm_runtime.h"
 #include "android_bridge.h"
+#include "android_night_service.h"
 #include "unity.h"
 
 #include <SDL3/SDL_mutex.h>
@@ -32,9 +34,34 @@ static nk_result s_read_result;
 static int s_read_calls;
 static nk_alarm_checkpoint s_saved_checkpoints[2];
 static bool s_saved_present[2];
+static int s_measurement_stop_calls;
+static int s_playback_stop_calls;
+static int s_notice_calls;
+static nk_result s_notice_result;
 
 void setUp(void);
 void tearDown(void);
+
+// 計測を動かさず、アラームによる終了要求を記録する。
+void nk_android_accel_request_alarm_stop(void) {
+    TEST_ASSERT_TRUE(s_stop_calls > 0);
+    ++s_measurement_stop_calls;
+}
+
+// 音声スレッドへ渡す停止要求だけを記録する。
+void nk_android_bridge_request_playback_stop(void) {
+    ++s_playback_stop_calls;
+}
+
+// 通知を表示せず、お知らせの種類・対象・文面を確認する。
+nk_result nk_android_bridge_post_notice(int kind, int id, const char *title, const char *body) {
+    TEST_ASSERT_EQUAL_INT(0, kind);
+    TEST_ASSERT_TRUE(id == 80001 || id == 201);
+    TEST_ASSERT_EQUAL_STRING("アラームを止めました", title);
+    TEST_ASSERT_EQUAL_STRING("10分間操作がなかったため、自動で止めました。", body);
+    ++s_notice_calls;
+    return s_notice_result;
+}
 
 // OS時計の代わりに、テストで指定した経過時間を返す。
 nk_result nk_android_bridge_alarm_elapsed_ms(int64_t *out_ms) {
@@ -155,6 +182,10 @@ void setUp(void) {
     s_write_order = 0;
     s_schedule_order = 0;
     s_stop_order = 0;
+    s_measurement_stop_calls = 0;
+    s_playback_stop_calls = 0;
+    s_notice_calls = 0;
+    s_notice_result = NK_OK;
 
     s_read_result = NK_OK;
     s_read_calls = 0;
@@ -948,6 +979,133 @@ static void test_regular_launch_without_record_waits(void) {
     TEST_ASSERT_EQUAL_INT(0, s_write_calls);
 }
 
+// 手動・自動モードの停止は一度だけ計測を終了し、新しい鳴動では再び終了できる。
+static void test_manual_stop_finishes_once_per_alarm(void) {
+    const int ids[] = {80001, 201, 80001};
+
+    for (int i = 0; i < 3; ++i) {
+        TEST_ASSERT_TRUE(nk_android_alarm_events_on_scheduled(ids[i], 0, s_elapsed_ms));
+        TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+        TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_stop(ids[i]));
+        TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_stop(ids[i]));
+        TEST_ASSERT_EQUAL_INT(i + 1, s_measurement_stop_calls);
+        TEST_ASSERT_EQUAL_INT(i + 1, s_playback_stop_calls);
+        TEST_ASSERT_EQUAL_INT(0, s_notice_calls);
+        ++s_elapsed_ms;
+    }
+}
+
+// スヌーズでは計測を続け、待機中の手動停止が成功した場合に終了する。
+static void test_snooze_keeps_measurement_until_stop(void) {
+    TEST_ASSERT_TRUE(nk_android_alarm_events_on_scheduled(80001, 0, s_elapsed_ms));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_snooze(80001));
+    TEST_ASSERT_EQUAL_INT(0, s_measurement_stop_calls);
+    TEST_ASSERT_EQUAL_INT(0, s_playback_stop_calls);
+    TEST_ASSERT_EQUAL_INT(0, s_notice_calls);
+
+    s_cancel_result = NK_ERROR_IO;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_stop(80001));
+    TEST_ASSERT_EQUAL_INT(0, s_measurement_stop_calls);
+
+    s_cancel_result = NK_OK;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_stop(80001));
+    TEST_ASSERT_EQUAL_INT(1, s_measurement_stop_calls);
+    TEST_ASSERT_EQUAL_INT(1, s_playback_stop_calls);
+}
+
+// 鳴動停止が失敗した間は計測を続け、手動の再試行が成功した後で終了する。
+static void test_manual_mute_failure_defers_wake(void) {
+    TEST_ASSERT_TRUE(nk_android_alarm_events_on_scheduled(80001, 0, s_elapsed_ms));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+
+    s_stop_result = NK_ERROR_IO;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_stop(80001));
+    TEST_ASSERT_EQUAL_INT(0, s_measurement_stop_calls);
+    TEST_ASSERT_EQUAL_INT(0, s_playback_stop_calls);
+
+    s_stop_result = NK_OK;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_stop(80001));
+    TEST_ASSERT_EQUAL_INT(1, s_measurement_stop_calls);
+    TEST_ASSERT_EQUAL_INT(0, s_notice_calls);
+}
+
+// 手動停止の失敗後に期限へ達しても、成功した停止は手動の意図を引き継ぐ。
+static void test_timeout_retry_keeps_manual_stop_intent(void) {
+    TEST_ASSERT_TRUE(nk_android_alarm_events_on_scheduled(80001, 0, s_elapsed_ms));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+
+    s_stop_result = NK_ERROR_IO;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_stop(80001));
+
+    s_stop_result = NK_OK;
+    s_elapsed_ms += NK_ALARM_RING_TIMEOUT_MS;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    TEST_ASSERT_EQUAL_INT(1, s_measurement_stop_calls);
+    TEST_ASSERT_EQUAL_INT(1, s_playback_stop_calls);
+    TEST_ASSERT_EQUAL_INT(0, s_notice_calls);
+}
+
+// 10分の境界と停止失敗時を確認し、自動停止の成功後だけ通知する。
+static void test_automatic_stop_notifies_after_success(void) {
+    TEST_ASSERT_TRUE(nk_android_alarm_events_on_scheduled(80001, 0, s_elapsed_ms));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+
+    s_elapsed_ms += NK_ALARM_RING_TIMEOUT_MS - 1;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    TEST_ASSERT_EQUAL_INT(0, s_notice_calls);
+
+    ++s_elapsed_ms;
+    s_stop_result = NK_ERROR_IO;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    TEST_ASSERT_EQUAL_INT(0, s_notice_calls);
+
+    s_stop_result = NK_OK;
+    s_elapsed_ms += NK_ALARM_STOP_RETRY_MS;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    TEST_ASSERT_EQUAL_INT(1, s_notice_calls);
+    TEST_ASSERT_EQUAL_INT(0, s_measurement_stop_calls);
+    TEST_ASSERT_EQUAL_INT(0, s_playback_stop_calls);
+}
+
+// 通知失敗は1秒後に再試行し、計測や音声を終了しない。
+static void test_notice_failure_retries_without_wake(void) {
+    TEST_ASSERT_TRUE(nk_android_alarm_events_on_scheduled(201, 0, s_elapsed_ms));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+
+    s_notice_result = NK_ERROR_IO;
+    s_elapsed_ms += NK_ALARM_RING_TIMEOUT_MS;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    TEST_ASSERT_EQUAL_INT(1, s_notice_calls);
+
+    s_elapsed_ms += NK_ALARM_STOP_RETRY_MS - 1;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    TEST_ASSERT_EQUAL_INT(1, s_notice_calls);
+
+    ++s_elapsed_ms;
+    s_notice_result = NK_OK;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_process());
+    TEST_ASSERT_EQUAL_INT(2, s_notice_calls);
+    TEST_ASSERT_EQUAL_INT(0, s_measurement_stop_calls);
+    TEST_ASSERT_EQUAL_INT(0, s_playback_stop_calls);
+}
+
+// 状態不明の停止失敗では計測を終了せず、成功後も同じ終了を重複させない。
+static void test_cold_stop_finishes_only_after_success(void) {
+    s_stop_result = NK_ERROR_IO;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_stop(80002));
+    TEST_ASSERT_EQUAL_INT(0, s_measurement_stop_calls);
+
+    s_stop_result = NK_OK;
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_stop(80002));
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_android_alarm_runtime_stop(80002));
+    TEST_ASSERT_EQUAL_INT(1, s_measurement_stop_calls);
+    TEST_ASSERT_EQUAL_INT(1, s_playback_stop_calls);
+    TEST_ASSERT_EQUAL_INT(0, s_notice_calls);
+}
+
 // 予約ID・使用回数・失敗時の保護と、並行する復元要求を確認する。
 int main(void) {
     UNITY_BEGIN();
@@ -988,6 +1146,13 @@ int main(void) {
     RUN_TEST(test_snooze_launch_preserves_saved_count);
     RUN_TEST(test_closed_snooze_launch_only_mutes);
     RUN_TEST(test_regular_launch_without_record_waits);
+    RUN_TEST(test_manual_stop_finishes_once_per_alarm);
+    RUN_TEST(test_snooze_keeps_measurement_until_stop);
+    RUN_TEST(test_manual_mute_failure_defers_wake);
+    RUN_TEST(test_timeout_retry_keeps_manual_stop_intent);
+    RUN_TEST(test_automatic_stop_notifies_after_success);
+    RUN_TEST(test_notice_failure_retries_without_wake);
+    RUN_TEST(test_cold_stop_finishes_only_after_success);
 
     return UNITY_END();
 }
