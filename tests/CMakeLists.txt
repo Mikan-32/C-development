@@ -382,3 +382,27 @@ if(TARGET nk_ui AND TARGET nk_sound_player)
         SDL3::SDL3
     )
 endif()
+
+# JNIを置き換え、計測と再生によるサービス共有を確認する。
+if(TARGET SDL3::SDL3)
+    nk_add_core_test(
+        nk_android_night_service_check
+        unit/android_night_service_check.c
+        platform.android_night_service
+        nk_alarm
+        nk_events
+        SDL3::SDL3
+    )
+
+    target_sources(nk_android_night_service_check PRIVATE
+        "${PROJECT_SOURCE_DIR}/platform/android/c/android_night_service.c"
+    )
+
+    target_include_directories(nk_android_night_service_check PRIVATE
+        "${PROJECT_SOURCE_DIR}/platform/android/c"
+    )
+
+    target_compile_definitions(nk_android_night_service_check PRIVATE
+        NK_ANDROID_NIGHT_SERVICE_TESTING
+    )
+endif()

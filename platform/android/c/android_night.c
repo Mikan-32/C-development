@@ -201,9 +201,9 @@ static nk_result request_start(nk_data *data) {
     if (!has_consent) {
         return NK_ERROR_CONSENT_REQUIRED;
     }
-    if (nk_android_bridge_night_state() == NK_ANDROID_NIGHT_STARTED) {
+    // 音声だけのサービス利用では、計測開始を拒否しない。
+    if (nk_android_accel_is_active())
         return NK_ERROR_ALREADY_RUNNING;
-    }
     result = nk_android_bridge_notifications_allowed(&notifications_allowed);
     if (result != NK_OK) {
         return result;

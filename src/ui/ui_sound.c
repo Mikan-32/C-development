@@ -32,6 +32,9 @@ static nk_sound_noise_kind s_kind = NK_SOUND_NOISE_WHITE;
 static int s_volume = 45;
 static int s_timer_index = 1;
 static bool s_failed;
+static nk_ui_sound_platform_ops s_platform;
+static bool s_claimed;
+static bool s_render_pending;
 
 // 画面の参照だけを保持する。画面の削除時に消し、再生状態とは分ける。
 static struct {
@@ -88,9 +91,20 @@ static void render_state(void) {
                            : (s_state.fading ? "フェードアウト中" : "再生中");
 
   lv_label_set_text(s_view.status, status);
+  s_render_pending = false;
 }
 
-// 操作に失敗したときは音声を閉じ、画面を停止状態にそろえる。
+// 再生用の利用を一度だけ解放する。
+// 計測用サービスの扱いは接続先に任せる。
+static void release_platform(void) {
+  if (!s_claimed)
+    return;
+
+  s_claimed = false;
+  s_platform.stop(s_platform.userdata);
+}
+
+// 操作に失敗したときは、音声と再生用サービスの利用を解放する。
 static void fail_sound(void) {
   SDL_Log("Sound operation failed: %s", SDL_GetError());
 
@@ -99,22 +113,25 @@ static void fail_sound(void) {
 
   memset(&s_state, 0, sizeof(s_state));
   s_failed = true;
+
+  release_platform();
 }
 
-// デバイスの実際の状態を取り込み、非同期の再生失敗も確認する。
+// デバイスの状態を取り込み、終了した場合はサービス利用も解放する。
 static void read_state(void) {
   if (s_player == NULL)
     return;
 
   if (!nk_sound_player_update(s_player, &s_state) || s_state.failed)
     fail_sound();
+
+  if (!s_state.playing)
+    release_platform();
 }
 
-// 画面を離れている間も終了を確認する。
-// この処理と画面操作は、同じSDLメインスレッドで実行する。
-static void on_update(lv_timer_t *timer) {
-  (void)timer;
-
+// 描画しない周回でも音声を更新する。
+// 表示の変更は、画面を更新できるときまで保持する。
+void nk_ui_sound_update(bool refresh_view) {
   bool was_playing = s_state.playing;
   bool was_fading = s_state.fading;
   bool was_failed = s_failed;
@@ -123,11 +140,20 @@ static void on_update(lv_timer_t *timer) {
 
   if (was_playing != s_state.playing || was_fading != s_state.fading ||
       was_failed != s_failed)
+    s_render_pending = true;
+
+  if (refresh_view && s_render_pending)
     render_state();
 }
 
-// 初回操作でだけデバイスを作る。
-// 音源やタイマーの変更時は、その時点から再生し直す。
+// PCと共有UIでは、LVGLのタイマーからも更新する。
+static void on_update(lv_timer_t *timer) {
+  (void)timer;
+  nk_ui_sound_update(true);
+}
+
+// サービスを確保してから音を出す。
+// 音源やタイマーの変更時は、その時点から数え直す。
 static bool start_sound(nk_sound_noise_kind kind, int timer_index) {
   if (s_update_timer == NULL)
     s_update_timer = lv_timer_create(on_update, 250, NULL);
@@ -135,6 +161,16 @@ static bool start_sound(nk_sound_noise_kind kind, int timer_index) {
   if (s_update_timer == NULL) {
     s_failed = true;
     return false;
+  }
+
+  // PCでは未登録なので、そのまま単独で再生できる。
+  if (!s_claimed && s_platform.start != NULL) {
+    if (!s_platform.start(s_platform.userdata)) {
+      fail_sound();
+      return false;
+    }
+
+    s_claimed = true;
   }
 
   if (s_player == NULL)
@@ -320,7 +356,7 @@ void nk_ui_sound_build_card(lv_obj_t *parent) {
   render_state();
 }
 
-// LVGLを終了する前にタイマーを消し、SDLを終了する前に音声を閉じる。
+// UIやSDLの終了前に、音声と再生用サービスの利用を解放する。
 void nk_ui_sound_shutdown(void) {
   if (s_update_timer != NULL)
     lv_timer_delete(s_update_timer);
@@ -330,8 +366,38 @@ void nk_ui_sound_shutdown(void) {
   nk_sound_player_destroy(s_player);
   s_player = NULL;
 
+  release_platform();
+
   memset(&s_state, 0, sizeof(s_state));
   s_failed = false;
 
   render_state();
+}
+
+// 利用中の接続先を書き換えず、停止中にだけ登録する。
+bool nk_ui_sound_set_platform(const nk_ui_sound_platform_ops *ops) {
+  if (s_claimed || s_state.playing ||
+      (ops != NULL && (ops->start == NULL || ops->stop == NULL)))
+    return false;
+
+  s_platform = ops != NULL ? *ops : (nk_ui_sound_platform_ops){0};
+
+  return true;
+}
+
+// 描画の有無にかかわらず、音声と再生用サービスの利用を止める。
+void nk_ui_sound_stop(bool refresh_view) {
+  if (s_player != NULL && !nk_sound_player_stop(s_player))
+    fail_sound();
+
+  read_state();
+  s_render_pending = true;
+
+  if (refresh_view)
+    render_state();
+}
+
+// 再生状態と、音量・フェードを合わせた倍率から判断する。
+bool nk_ui_sound_is_audible(void) {
+  return s_state.playing && s_state.effective_gain > 0.0f;
 }

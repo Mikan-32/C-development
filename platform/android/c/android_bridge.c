@@ -6,6 +6,7 @@
 #include "android_alarm_events.h"
 #include "android_alarm_runtime.h"
 #include "android_alarm_schedule.h"
+#include "android_night_service.h"
 #include "automode.h"
 #include "curtain.h"
 
@@ -336,7 +337,9 @@ nk_result nk_android_bridge_db_key(unsigned char *out_key, size_t key_size) {
     return result;
 }
 
-nk_result nk_android_bridge_night_start(unsigned int flags, const char *title, const char *body) {
+// Kotlinへ開始・更新要求を渡す。利用者の管理は別のC処理で行う。
+nk_result nk_android_bridge_night_start_raw(unsigned int flags, const char *title,
+                                            const char *body) {
     const unsigned int allowed = NK_ANDROID_NIGHT_MIC | NK_ANDROID_NIGHT_PLAYBACK;
     JNIEnv *env;
     jstring java_title = NULL;
@@ -377,6 +380,9 @@ cleanup:
 }
 
 nk_result nk_android_bridge_night_stop(void) {
+    // 音声の停止は、SDLメインスレッドへ依頼する。
+    nk_android_bridge_request_playback_stop();
+
     nk_android_accel_request_user_stop();
     if (nk_android_accel_is_active()) {
         (void)__android_log_print(ANDROID_LOG_INFO, NK_BRIDGE_TAG,
@@ -386,7 +392,8 @@ nk_result nk_android_bridge_night_stop(void) {
     return nk_android_bridge_night_stop_now();
 }
 
-nk_result nk_android_bridge_night_stop_now(void) {
+// Kotlinへサービス停止を依頼する。
+nk_result nk_android_bridge_night_stop_raw(void) {
     JNIEnv *env = current_env();
 
     if (env == NULL) {
@@ -673,6 +680,8 @@ JNIEXPORT void JNICALL Java_io_github_mikan32_nemunoki_platform_NativeBridge_nat
         return;
     }
     atomic_store(&night_state, (int)state);
+    // サービスが止まった場合は、音声側にも停止を伝える。
+    nk_android_bridge_night_observe((int)state);
     if (state != NK_ANDROID_NIGHT_STARTED) {
         nk_android_accel_request_stop();
     }

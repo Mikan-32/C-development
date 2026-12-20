@@ -6,6 +6,7 @@
 #include "android_consent.h"
 #include "android_lvgl.h"
 #include "android_night.h"
+#include "android_night_service.h"
 #include "android_saved_report.h"
 #include "automode.h"
 #include "curtain.h"
@@ -17,6 +18,7 @@
 #include "ui.h"
 #include "ui_alarm.h"
 #include "ui_alarm_ringing.h"
+#include "ui_sound.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -379,6 +381,39 @@ static bool draw_recovery_status(SDL_Renderer *renderer) {
            SDL_RenderDebugText(renderer, 20.0f, 575.0f, "Start: last valid saved epoch");
 }
 
+// 再生前に通知の許可を確認し、夜間サービスを確保する。
+static bool sound_service_start(void *userdata) {
+    (void)userdata;
+
+    int allowed = 0;
+    nk_result result = nk_android_bridge_notifications_allowed(&allowed);
+
+    if (result != NK_OK || !allowed) {
+        SDL_SetError("Notification permission is required for background sound");
+        return false;
+    }
+
+    result = nk_android_bridge_playback_start();
+
+    if (result != NK_OK) {
+        SDL_SetError("Cannot start playback service: %d", (int)result);
+        return false;
+    }
+
+    return true;
+}
+
+// 再生終了後に再生側の利用だけを外す。
+// 更新に失敗した場合は、メインループで再試行する。
+static void sound_service_stop(void *userdata) {
+    (void)userdata;
+
+    nk_result result = nk_android_bridge_playback_stop();
+
+    if (result != NK_OK)
+        SDL_Log("Playback service release will retry: %d", (int)result);
+}
+
 int main(int argc, char *argv[]) {
     SDL_Window *window = NULL;
     SDL_Renderer *renderer = NULL;
@@ -405,6 +440,8 @@ int main(int argc, char *argv[]) {
     nk_android_night_ui_init();
     /* 戻るキーはC側で処理し、設定画面を閉じたり共有UIへ戻したりする。 */
     (void)SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+    // 背景移行中もSDLの処理と音声を続け、描画だけを止める。
+    (void)SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE, "0");
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
         SDL_Quit();
@@ -474,9 +511,19 @@ int main(int argc, char *argv[]) {
     if (database_result == NK_OK) {
         nk_result ui_result = nk_android_lvgl_create(
             renderer, database, "fonts/NotoSansJP-Regular.ttf", &application_ui);
-        if (ui_result == NK_OK)
+        if (ui_result == NK_OK) {
+            // 再生操作を、既存の夜間サービスへ接続する。
+            const nk_ui_sound_platform_ops sound_ops = {sound_service_start, sound_service_stop,
+                                                        NULL};
+
+            if (!nk_ui_sound_set_platform(&sound_ops)) {
+                SDL_Log("Sound service connection failed");
+                exit_code = 1;
+                goto cleanup;
+            }
+
             show_application = true;
-        else {
+        } else {
             SDL_Log("Shared UI initialization failed: %d (%s)", (int)ui_result, SDL_GetError());
             exit_code = 1;
         }
@@ -580,6 +627,20 @@ int main(int argc, char *argv[]) {
         if (!running) {
             break;
         }
+        // JNI通知からの停止を、SDLメインスレッドで実行する。
+        if (nk_android_bridge_take_playback_stop())
+            nk_ui_sound_stop(false);
+
+        // 背景や確認画面でも、期限と音声デバイスの状態は確認する。
+        nk_ui_sound_update(drawing_enabled && show_application);
+
+        // 計測側へ渡すのは、選択中の音源ではなく実際の出力状態。
+        nk_android_bridge_set_sound_audible(nk_ui_sound_is_audible());
+
+        nk_result service_update = nk_android_bridge_night_update(SDL_GetTicks());
+
+        if (service_update != NK_OK)
+            SDL_Log("Night service update failed: %d", (int)service_update);
         // 描画できるときにだけ、LVGLの画面や部品を操作する。
         if (drawing_enabled && application_ui != NULL) {
             nk_result alarm_ui_result = sync_alarm_screen(application_ui, &show_application);
@@ -630,6 +691,11 @@ int main(int argc, char *argv[]) {
     }
 
 cleanup:
+    // 計測や画面を解放する前に、再生側の利用を終了する。
+    nk_ui_sound_shutdown();
+    nk_android_bridge_set_sound_audible(false);
+
+    // この下は既存の終了処理を残す。
     if (nk_android_night_ui_shutdown() != NK_OK) {
         (void)__android_log_print(ANDROID_LOG_ERROR, NK_LOG_TAG, "Night service shutdown failed");
         exit_code = 1;
