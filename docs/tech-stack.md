@@ -8,7 +8,7 @@
 |---|---|---|---|
 | 言語（アプリ本体） | C | C11 | 全員が同じ規格、同じ警告設定でビルドする |
 | 言語（プラットフォーム層） | Kotlin ＋ JNI | Android Studio に合わせる | 依存は最小限（AndroidX Core 程度）。画面系のライブラリは使わない |
-| 画面・タッチ・音の再生 | SDL3 | release-3.4.18 | Android 用の Java 部分（SDLActivity）は、SDL 本体と同じ版のものを使う |
+| 画面・タッチ・音の再生 | SDL3 | release-3.4.18 | Android 用の Java 部分（SDLActivity）は、SDL 本体と同じ版のものを使う | Ogg Vorbis の読み込み | stb_vorbis | ソース版 1.25（コミット固定） | `033efa1bcb750136ac98e997d53833b758e0089b`。MIT を選択。固定理由は third_party/README.md を参照 |
 | GUI 部品 | LVGL | v9.6.0 | 非推奨 API は使わない（v10 で削除されるため） |
 | データ保存 | SQLCipher | v4.19.0 | 暗号化キーは Android Keystore で守る（プラットフォーム層の担当） |
 | 暗号・TLS | OpenSSL | 3.5.9（Windows/Android）、配布元の3.x（Linux） | 版・ソースハッシュは cmake/dependencies.json。ビルド方法は third_party/README.md を参照 |

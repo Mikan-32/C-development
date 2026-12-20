@@ -1,15 +1,17 @@
 # third_party/ — 外部ライブラリ
 
-外部ライブラリは git submodule として置き、決めたタグに固定します。
+外部ライブラリは git submodule として置き、版を固定します。
+タグが公開されているライブラリは決めたタグを使います。
+stb はタグが公開されていないため、下記のコミット ID に固定します。
 
-| ライブラリ | フォルダ | 版（タグ） | ライセンス | 用途 |
+| ライブラリ | フォルダ | 版（タグ・コミット） | ライセンス | 用途 |
 |---|---|---|---|---|
 | SDL3 | `SDL/` | `release-3.4.18` | zlib | 画面、タッチ、音の再生、Android の入口 |
 | LVGL | `lvgl/` | `v9.6.0` | MIT | GUI 部品 |
 | SQLCipher | `sqlcipher/` | `v4.19.0` | BSD 系 | 暗号化したデータベース |
 | curl | `curl/` | `curl-8_23_0` | curl（MIT 系） | HTTPS 通信 |
 | cJSON | `cJSON/` | `v1.7.19` | MIT | JSON の読み書き |
-| Unity | `Unity/` | `v2.7.0` | MIT | C の単体テスト |
+| Unity | `Unity/` | `v2.7.0` | MIT | C の単体テスト | stb_vorbis | `stb/` | ソース版 1.25（コミット固定、下記参照） | MIT（選択） | Ogg Vorbis の読み込み |
 | OpenSSL | `prebuilt/openssl/`（生成物） | 3.5.9（Windows/Android） | Apache-2.0 | 暗号と TLS。Linuxは配布元のOpenSSL 3.xを使用 |
 | Noto Sans JP | 未定（アセットとして同梱） | — | SIL OFL 1.1 | 日本語フォント |
 
@@ -30,6 +32,16 @@ git submodule update --init --recursive --depth 1
 `--depth 1` を付けないと、ライブラリの全履歴を取りに行くため、とても時間がかかります（lvgl だけで 15 分以上）。
 
 `git submodule update --remote` は使わないでください。ライブラリが決めたタグから最新版に変わり、それをコミットすると版がずれます。コミットする前に、`git status` で `third_party/` が変更に入っていないか確認してください。
+
+## stb_vorbis の固定版
+
+- 配布元：<https://github.com/nothings/stb>
+- 固定コミット：`033efa1bcb750136ac98e997d53833b758e0089b`
+- 使用するファイル：`stb/stb_vorbis.c`（先頭の版表示は 1.25）
+- ライセンス：配布元が提示する MIT と Public Domain のうち、MIT を選択する。
+- 配布元の `LICENSE` と、ソース末尾の著作権・許諾表示を保持する。
+- アプリへ組み込む際には、配布物のライセンス表示にも MIT の全文を含める。
+- 導入方針：ADR-0010 に従い、ライブラリ追加を別 PR で合意してから再生処理へ組み込む。
 
 ## 組み込むときの注意
 
