@@ -2,14 +2,15 @@
 #define NK_UI_SOUND_H
 
 #include "lvgl.h"
+
 #include <stdbool.h>
 
 // 再生前のサービス確保と、再生終了後の解放を接続する。
 // 同じSDLメインスレッドから呼ぶ。コールバックからの再入は禁止する。
 typedef struct nk_ui_sound_platform_ops {
-  bool (*start)(void *userdata);
-  void (*stop)(void *userdata);
-  void *userdata;
+    bool (*start)(void *userdata);
+    void (*stop)(void *userdata);
+    void *userdata;
 } nk_ui_sound_platform_ops;
 
 // 再生停止中に登録する。NULLなら解除する。

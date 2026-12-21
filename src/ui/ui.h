@@ -8,29 +8,29 @@
 #include <stdint.h>
 
 typedef enum nk_ui_screen {
-  NK_UI_HOME,            /* HM-01 ホーム */
-  NK_UI_RECORD_DAY,      /* LG-01 睡眠記録（日） */
-  NK_UI_RECORD_WEEK,     /* LG-01 睡眠記録（週） */
-  NK_UI_RECORD_DETAIL,   /* LG-02 日別の詳細 */
-  NK_UI_NIGHT,           /* NT-01 睡眠モード */
-  NK_UI_TRACKING,        /* NT-02 計測中 */
-  NK_UI_ALARM_SETTINGS,  /* アラームの設定（許可・曜日） */
-  NK_UI_SETTINGS,        /* ST-01 設定 */
-  NK_UI_BEDROOM,         /* BR-01 寝室（設定の中） */
-  NK_UI_CURTAIN_CONNECT, /* BR-02 カーテンをつなぐ */
-  NK_UI_AUTOMODE_SETUP,  /* BR-03 自動モードを有効にする */
-  NK_UI_DEBUG,           /* PC デバッグ設定（ADR-0011） */
-  NK_UI_ALARM_RINGING,   /* NT-03 アラーム鳴動中 */
-  NK_UI_SCREEN_COUNT
+    NK_UI_HOME,            /* HM-01 ホーム */
+    NK_UI_RECORD_DAY,      /* LG-01 睡眠記録（日） */
+    NK_UI_RECORD_WEEK,     /* LG-01 睡眠記録（週） */
+    NK_UI_RECORD_DETAIL,   /* LG-02 日別の詳細 */
+    NK_UI_NIGHT,           /* NT-01 睡眠モード */
+    NK_UI_TRACKING,        /* NT-02 計測中 */
+    NK_UI_ALARM_SETTINGS,  /* アラームの設定（許可・曜日） */
+    NK_UI_SETTINGS,        /* ST-01 設定 */
+    NK_UI_BEDROOM,         /* BR-01 寝室（設定の中） */
+    NK_UI_CURTAIN_CONNECT, /* BR-02 カーテンをつなぐ */
+    NK_UI_AUTOMODE_SETUP,  /* BR-03 自動モードを有効にする */
+    NK_UI_DEBUG,           /* PC デバッグ設定（ADR-0011） */
+    NK_UI_ALARM_RINGING,   /* NT-03 アラーム鳴動中 */
+    NK_UI_SCREEN_COUNT
 } nk_ui_screen;
 
 typedef void (*nk_ui_action_callback)(void *userdata);
 
 typedef struct nk_ui_platform_actions {
-  const char *measurement_label;
-  nk_ui_action_callback open_measurement;
-  nk_ui_action_callback open_data;
-  void *userdata;
+    const char *measurement_label;
+    nk_ui_action_callback open_measurement;
+    nk_ui_action_callback open_data;
+    void *userdata;
 } nk_ui_platform_actions;
 
 /* UI初期化後に設定する。文字列とuserdataは解除まで呼び出し元で保持する。NULLで解除。
