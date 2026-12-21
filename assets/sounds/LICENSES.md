@@ -52,3 +52,10 @@
 - 加工内容：元のループを2回連結し、Ogg Vorbisへ変換。
 - 形式：Ogg Vorbis、44,100 Hz、ステレオ
 - 長さ：約39秒
+
+## 再生ライブラリ
+
+- Ogg Vorbisの読み込みにはstb_vorbis 1.25を使用する。
+- 配布元：<https://github.com/nothings/stb>
+- ライセンスはMITを選択する。
+- 配布元のライセンス全文を `assets/licenses/stb_vorbis.txt` に同梱する。

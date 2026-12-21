@@ -406,3 +406,25 @@ if(TARGET SDL3::SDL3)
         NK_ANDROID_NIGHT_SERVICE_TESTING
     )
 endif()
+
+# 実際の同梱音源で、Oggの復号・終端の折り返し・再生切り替えを確認する。
+if(TARGET nk_sound_player)
+    nk_add_core_test(
+        nk_sound_ogg_check
+        unit/sound_ogg_check.c
+        sound.ogg
+        nk_sound_player
+    )
+
+    set_tests_properties(sound.ogg PROPERTIES
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+        TIMEOUT 15
+    )
+endif()
+
+# 同梱音源を相対パスから読めるよう、UIテストの作業場所をそろえる。
+if(TARGET nk_ui AND TARGET nk_sound_player)
+    set_tests_properties(ui.sound PROPERTIES
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+endif()

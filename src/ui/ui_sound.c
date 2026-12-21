@@ -7,17 +7,25 @@
 #include <stdint.h>
 #include <string.h>
 
-// 配列番号をそのまま音源番号にせず、ノイズの種類を明示して対応させる。
+// AndroidではAPK内のassetsがルートになる。PCでは作業フォルダーから読む。
+#if defined(__ANDROID__)
+#define NK_SOUND_DIRECTORY "sounds/"
+#else
+#define NK_SOUND_DIRECTORY "assets/sounds/"
+#endif
+
+// 音源番号から、ノイズの種類か同梱ファイルのパスへ対応付ける。
 static const struct {
   const char *name;
   int kind;
-} s_sources[] = {{"ホワイトノイズ", NK_SOUND_NOISE_WHITE},
-                 {"雨", -1},
-                 {"ピンクノイズ", NK_SOUND_NOISE_PINK},
-                 {"波", -1},
-                 {"音楽", -1},
-                 {"ブラウンノイズ", NK_SOUND_NOISE_BROWN},
-                 {"川", -1}};
+  const char *path;
+} s_sources[] = {{"ホワイトノイズ", NK_SOUND_NOISE_WHITE, NULL},
+                 {"雨", -1, NK_SOUND_DIRECTORY "rain.ogg"},
+                 {"ピンクノイズ", NK_SOUND_NOISE_PINK, NULL},
+                 {"波", -1, NK_SOUND_DIRECTORY "waves.ogg"},
+                 {"音楽", -1, NK_SOUND_DIRECTORY "music.ogg"},
+                 {"ブラウンノイズ", NK_SOUND_NOISE_BROWN, NULL},
+                 {"川", -1, NK_SOUND_DIRECTORY "river.ogg"}};
 
 static const char *const s_timer_names[] = {"15分", "30分", "60分", "朝まで"};
 
@@ -28,7 +36,7 @@ static nk_sound_player *s_player;
 static nk_sound_player_state s_state;
 static lv_timer_t *s_update_timer;
 
-static nk_sound_noise_kind s_kind = NK_SOUND_NOISE_WHITE;
+static int s_source_index;
 static int s_volume = 45;
 static int s_timer_index = 1;
 static bool s_failed;
@@ -53,7 +61,7 @@ static void render_state(void) {
     return;
 
   for (int i = 0; i < 7; ++i) {
-    bool selected = s_sources[i].kind == (int)s_kind;
+    bool selected = i == s_source_index;
 
     lv_obj_set_style_bg_color(s_view.tiles[i], selected ? NK_SELECT : NK_CARD_2,
                               0);
@@ -61,9 +69,7 @@ static void render_state(void) {
 
     const char *caption = "";
 
-    if (s_sources[i].kind < 0)
-      caption = "準備中";
-    else if (selected)
+    if (selected)
       caption = s_state.playing
                     ? (s_state.fading ? "終了に向けて音量調整中" : "再生中")
                     : "選択中";
@@ -154,7 +160,11 @@ static void on_update(lv_timer_t *timer) {
 
 // サービスを確保してから音を出す。
 // 音源やタイマーの変更時は、その時点から数え直す。
-static bool start_sound(nk_sound_noise_kind kind, int timer_index) {
+static bool start_sound(int source_index, int timer_index) {
+  if (source_index < 0 || source_index >= 7 || timer_index < 0 ||
+      timer_index >= 4)
+    return false;
+
   if (s_update_timer == NULL)
     s_update_timer = lv_timer_create(on_update, 250, NULL);
 
@@ -176,15 +186,25 @@ static bool start_sound(nk_sound_noise_kind kind, int timer_index) {
   if (s_player == NULL)
     s_player = nk_sound_player_create();
 
-  if (s_player == NULL ||
-      !nk_sound_player_set_volume(s_player, (float)s_volume / 100.0f) ||
-      !nk_sound_player_play_noise(s_player, kind, (uint32_t)SDL_GetTicks(),
-                                  s_durations[timer_index])) {
+  bool played = false;
+
+  if (s_player != NULL &&
+      nk_sound_player_set_volume(s_player, (float)s_volume / 100.0f)) {
+    if (s_sources[source_index].path != NULL)
+      played = nk_sound_player_play_ogg(s_player, s_sources[source_index].path,
+                                        s_durations[timer_index]);
+    else
+      played = nk_sound_player_play_noise(
+          s_player, (nk_sound_noise_kind)s_sources[source_index].kind,
+          (uint32_t)SDL_GetTicks(), s_durations[timer_index]);
+  }
+
+  if (!played) {
     fail_sound();
     return false;
   }
 
-  s_kind = kind;
+  s_source_index = source_index;
   s_timer_index = timer_index;
   s_failed = false;
 
@@ -204,22 +224,24 @@ static void on_toggle(lv_event_t *event) {
 
     read_state();
   } else
-    (void)start_sound(s_kind, s_timer_index);
+    (void)start_sound(s_source_index, s_timer_index);
 
   render_state();
 }
 
-// 選んだノイズを反映する。停止中の音源選択だけでは音を出さない。
+// 選んだ音源を反映する。停止中の音源選択だけでは音を出さない。
 static void on_source(lv_event_t *event) {
-  nk_sound_noise_kind kind =
-      (nk_sound_noise_kind)(intptr_t)lv_event_get_user_data(event);
+  int source_index = (int)(intptr_t)lv_event_get_user_data(event);
+
+  if (source_index < 0 || source_index >= 7)
+    return;
 
   read_state();
 
-  if (s_state.playing && s_kind != kind)
-    (void)start_sound(kind, s_timer_index);
+  if (s_state.playing && s_source_index != source_index)
+    (void)start_sound(source_index, s_timer_index);
   else {
-    s_kind = kind;
+    s_source_index = source_index;
     s_failed = false;
   }
 
@@ -248,7 +270,7 @@ static void on_timer(lv_event_t *event) {
   read_state();
 
   if (s_state.playing && index != s_timer_index)
-    (void)start_sound(s_kind, index);
+    (void)start_sound(s_source_index, index);
   else
     s_timer_index = index;
 
@@ -287,12 +309,8 @@ static void build_sources(lv_obj_t *card) {
     lv_obj_set_width(s_view.captions[i], LV_PCT(100));
     lv_label_set_long_mode(s_view.captions[i], LV_LABEL_LONG_MODE_WRAP);
 
-    if (s_sources[i].kind >= 0) {
-      lv_obj_set_clickable(tile, true);
-      lv_obj_add_event_cb(tile, on_source, LV_EVENT_CLICKED,
-                          (void *)(intptr_t)s_sources[i].kind);
-    } else
-      lv_obj_add_state(tile, LV_STATE_DISABLED);
+    lv_obj_set_clickable(tile, true);
+    lv_obj_add_event_cb(tile, on_source, LV_EVENT_CLICKED, (void *)(intptr_t)i);
   }
 }
 

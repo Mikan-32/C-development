@@ -10,6 +10,7 @@ typedef struct nk_sound_player_state {
     bool playing;
     bool fading;
     bool failed;
+    bool file_source;
     float volume;
     float effective_gain;
     nk_sound_noise_kind kind;
@@ -31,6 +32,9 @@ void nk_sound_player_destroy(nk_sound_player *player);
 // ノイズを再生する。duration_msはフェード開始までの長さで、0なら時間制限なし。
 bool nk_sound_player_play_noise(nk_sound_player *player, nk_sound_noise_kind kind, uint32_t seed,
                                 uint64_t duration_ms);
+
+// Oggを繰り返し再生する。duration_msの意味はノイズ再生と同じ。
+bool nk_sound_player_play_ogg(nk_sound_player *player, const char *path, uint64_t duration_ms);
 
 // 音量を0～1で設定する。不正な値では現在の音量を変更しない。
 bool nk_sound_player_set_volume(nk_sound_player *player, float volume);

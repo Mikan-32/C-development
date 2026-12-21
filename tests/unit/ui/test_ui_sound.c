@@ -76,8 +76,8 @@ void tearDown(void) {
   lv_obj_clean(lv_screen_active());
 }
 
-// 画面を開いただけでは音声デバイスを作らず、未準備の素材は選べない。
-static void test_open_does_not_play_and_assets_are_disabled(void) {
+// 画面を開いただけでは再生せず、同梱した4種類の音源を選択できる。
+static void test_open_does_not_play_and_assets_are_enabled(void) {
   TEST_ASSERT_EQUAL_UINT32(0, SDL_WasInit(SDL_INIT_AUDIO));
   TEST_ASSERT_NOT_NULL(find_text(lv_screen_active(), "停止中"));
 
@@ -89,8 +89,8 @@ static void test_open_does_not_play_and_assets_are_disabled(void) {
 
     lv_obj_t *tile = lv_obj_get_parent(label);
 
-    TEST_ASSERT_TRUE(lv_obj_has_state(tile, LV_STATE_DISABLED));
-    TEST_ASSERT_FALSE(lv_obj_is_clickable(tile));
+    TEST_ASSERT_FALSE(lv_obj_has_state(tile, LV_STATE_DISABLED));
+    TEST_ASSERT_TRUE(lv_obj_is_clickable(tile));
   }
 }
 
@@ -170,6 +170,28 @@ static void test_shutdown_releases_audio_and_can_restart(void) {
   TEST_ASSERT_NOT_NULL(find_text(lv_screen_active(), "停止"));
 }
 
+// 4つのOggを再生中に切り替え、ノイズへも戻せることを確認する。
+static void test_ogg_sources_play_and_switch(void) {
+  const char *names[] = {"雨", "波", "音楽", "川"};
+
+  click_text("雨");
+  click_text("再生");
+
+  for (int i = 0; i < 4; ++i) {
+    click_text(names[i]);
+    SDL_Delay(30);
+    nk_ui_sound_update(true);
+    TEST_ASSERT_NOT_NULL(find_text(lv_screen_active(), "停止"));
+    TEST_ASSERT_TRUE(nk_ui_sound_is_audible());
+  }
+
+  click_text("ホワイトノイズ");
+  TEST_ASSERT_NOT_NULL(find_text(lv_screen_active(), "停止"));
+
+  click_text("停止");
+  TEST_ASSERT_FALSE(nk_ui_sound_is_audible());
+}
+
 // メモリー上の表示先で、操作イベントとSDLのダミー出力を確認する。
 int main(int argc, char *argv[]) {
   (void)argc;
@@ -180,11 +202,12 @@ int main(int argc, char *argv[]) {
   nk_theme_init(NULL, 0, NULL, 0);
 
   UNITY_BEGIN();
-  RUN_TEST(test_open_does_not_play_and_assets_are_disabled);
+  RUN_TEST(test_open_does_not_play_and_assets_are_enabled);
   RUN_TEST(test_play_volume_and_stop);
   RUN_TEST(test_rebuild_preserves_playback_and_selection);
   RUN_TEST(test_device_failure_can_retry);
   RUN_TEST(test_shutdown_releases_audio_and_can_restart);
+  RUN_TEST(test_ogg_sources_play_and_switch);
   int failures = UNITY_END();
 
   nk_ui_sound_shutdown();
