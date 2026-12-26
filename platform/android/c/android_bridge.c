@@ -1,6 +1,12 @@
 #include "android_bridge.h"
 
+#include "alarm_calendar.h"
+#include "alarm_timer.h"
 #include "android_accel.h"
+#include "android_alarm_events.h"
+#include "android_alarm_runtime.h"
+#include "android_alarm_schedule.h"
+#include "android_night_service.h"
 #include "automode.h"
 #include "curtain.h"
 
@@ -24,6 +30,12 @@ typedef struct nk_android_bridge_cache {
     jmethodID post_notice_fn;
     jmethodID schedule_fn;
     jmethodID cancel_fn;
+
+    jmethodID alarm_schedule;
+    jmethodID alarm_cancel;
+    jmethodID alarm_ringing_stop;
+    jmethodID checkpoint_read;
+    jmethodID checkpoint_write;
 } nk_android_bridge_cache;
 
 static nk_android_bridge_cache bridge;
@@ -179,6 +191,41 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
         goto failed;
     }
 
+    // CS-8で使用しているアラーム予約処理の呼び出し先を取得する。
+    bridge.alarm_schedule = (*env)->GetStaticMethodID(
+        env, bridge.bridge_class, "alarmSchedule", "(IJZILjava/lang/String;Ljava/lang/String;)I");
+
+    if (bridge.alarm_schedule == NULL)
+        goto failed;
+
+    // CS-8で使用している予約取り消し処理の呼び出し先を取得する。
+    bridge.alarm_cancel =
+        (*env)->GetStaticMethodID(env, bridge.bridge_class, "alarmCancel", "(I)I");
+
+    if (bridge.alarm_cancel == NULL)
+        goto failed;
+
+    // 既存の鳴動停止関数を取得する。未接続でもアプリの起動は継続する。
+    bridge.alarm_ringing_stop =
+        (*env)->GetStaticMethodID(env, bridge.bridge_class, "alarmRingingStop", "(I)V");
+
+    if (bridge.alarm_ringing_stop == NULL)
+        (void)clear_exception(env, "optional alarmRingingStop");
+
+    // 保存機能は任意の接続とし、未実装でも既存の起動処理を継続する。
+    bridge.checkpoint_read =
+        (*env)->GetStaticMethodID(env, bridge.bridge_class, "alarmCheckpointRead", "(I)[J");
+
+    if (bridge.checkpoint_read == NULL)
+        (void)clear_exception(env, "optional alarmCheckpointRead");
+
+    bridge.checkpoint_write =
+        (*env)->GetStaticMethodID(env, bridge.bridge_class, "alarmCheckpointWrite", "(I[J)Z");
+
+    if (bridge.checkpoint_write == NULL)
+        (void)clear_exception(env, "optional alarmCheckpointWrite");
+
+    // mainのカーテン予約処理を、Androidの予約処理へ接続する。
     nk_curtain_set_platform_scheduler(sync_curtain_schedule_to_android);
     (void)__android_log_print(ANDROID_LOG_INFO, NK_BRIDGE_TAG, "NativeBridge ready");
     return JNI_VERSION_1_6;
@@ -290,7 +337,9 @@ nk_result nk_android_bridge_db_key(unsigned char *out_key, size_t key_size) {
     return result;
 }
 
-nk_result nk_android_bridge_night_start(unsigned int flags, const char *title, const char *body) {
+// Kotlinへ開始・更新要求を渡す。利用者の管理は別のC処理で行う。
+nk_result nk_android_bridge_night_start_raw(unsigned int flags, const char *title,
+                                            const char *body) {
     const unsigned int allowed = NK_ANDROID_NIGHT_MIC | NK_ANDROID_NIGHT_PLAYBACK;
     JNIEnv *env;
     jstring java_title = NULL;
@@ -306,7 +355,6 @@ nk_result nk_android_bridge_night_start(unsigned int flags, const char *title, c
         return NK_ERROR_IO;
     }
 
-    /* Fixed app text uses BMP UTF-8, without emoji (platform boundary rules). */
     java_title = (*env)->NewStringUTF(env, title);
     if (clear_exception(env, "notification title") || java_title == NULL) {
         goto cleanup;
@@ -332,6 +380,9 @@ cleanup:
 }
 
 nk_result nk_android_bridge_night_stop(void) {
+    // 音声の停止は、SDLメインスレッドへ依頼する。
+    nk_android_bridge_request_playback_stop();
+
     nk_android_accel_request_user_stop();
     if (nk_android_accel_is_active()) {
         (void)__android_log_print(ANDROID_LOG_INFO, NK_BRIDGE_TAG,
@@ -341,7 +392,8 @@ nk_result nk_android_bridge_night_stop(void) {
     return nk_android_bridge_night_stop_now();
 }
 
-nk_result nk_android_bridge_night_stop_now(void) {
+// Kotlinへサービス停止を依頼する。
+nk_result nk_android_bridge_night_stop_raw(void) {
     JNIEnv *env = current_env();
 
     if (env == NULL) {
@@ -355,29 +407,154 @@ nk_android_night_state nk_android_bridge_night_state(void) {
     return (nk_android_night_state)atomic_load(&night_state);
 }
 
-nk_result nk_android_bridge_capability(int cap, int *out_allowed) {
-    JNIEnv *env;
-    jboolean allowed;
+// 3種類の許可を確認し、すべて確認できた場合だけ結果を書き込む。
+nk_result nk_android_bridge_alarm_permissions(nk_android_alarm_permissions *out_permissions) {
+    if (out_permissions == NULL)
+        return NK_ERROR_ARGUMENT;
 
-    if (out_allowed == NULL) {
+    nk_android_alarm_permissions permissions = {0};
+    bool *outputs[] = {&permissions.exact_alarm, &permissions.full_screen,
+                       &permissions.notifications};
+
+    // Android側の番号は、正確な予約=0、全画面通知=1、通知=2。
+    for (int capability = 0; capability < 3; capability++) {
+        int allowed = 0;
+        nk_result result = nk_android_bridge_capability(capability, &allowed);
+
+        if (result != NK_OK)
+            return result;
+
+        *outputs[capability] = allowed != 0;
+    }
+
+    *out_permissions = permissions;
+    return NK_OK;
+}
+
+// Cで現在日時と7日分の候補を作り、既存の予約処理へ渡す。
+nk_result nk_android_bridge_alarm_clock(const nk_alarm_settings *settings,
+                                        nk_android_alarm_clock *out_clock) {
+    if (!nk_alarm_settings_valid(settings) || out_clock == NULL)
+        return NK_ERROR_ARGUMENT;
+
+    struct timespec now;
+
+    if (clock_gettime(CLOCK_REALTIME, &now) != 0 || now.tv_sec < 0 || now.tv_nsec < 0 ||
+        now.tv_nsec >= 1000000000L || (uint64_t)now.tv_sec > (uint64_t)((INT64_MAX - 999) / 1000))
+        return NK_ERROR_IO;
+
+    int64_t utc_now_ms = (int64_t)now.tv_sec * INT64_C(1000) + now.tv_nsec / INT64_C(1000000);
+
+    nk_alarm_calendar calendar;
+
+    if (!nk_alarm_calendar_make(settings, utc_now_ms, &calendar))
+        return NK_ERROR_IO;
+
+    nk_android_alarm_clock clock = {.utc_now_ms = calendar.utc_now_ms, .weekday = calendar.weekday};
+
+    for (int day = 0; day < 7; ++day) {
+        clock.weekday_ms[day] = calendar.weekday_ms[day];
+        clock.weekend_ms[day] = calendar.weekend_ms[day];
+    }
+
+    *out_clock = clock;
+    return NK_OK;
+}
+
+/* Kotlinから受け取る結果コードを限定し、不明な値は入出力エラーとして扱う。 */
+static nk_result alarm_result(jint result) {
+    switch (result) {
+    case NK_OK:
+    case NK_ERROR_ARGUMENT:
+    case NK_ERROR_PERMISSION_REQUIRED:
+        return (nk_result)result;
+    default:
+        return NK_ERROR_IO;
+    }
+}
+
+/* Cが決めた予約時刻・スヌーズ可否・文面をKotlinの予約処理に渡す。 */
+nk_result nk_android_bridge_alarm_schedule(int id, int64_t at_utc_ms, bool snooze_allowed,
+                                           const char *title, const char *body) {
+    if (id < 1 || id > 99999 || at_utc_ms <= 0 || title == NULL || body == NULL) {
         return NK_ERROR_ARGUMENT;
     }
+    JNIEnv *env = current_env();
+    if (env == NULL) {
+        return NK_ERROR_IO;
+    }
+
+    nk_result result = NK_ERROR_IO;
+    jstring java_body = NULL;
+    /* JNIのNewStringUTFには、固定文面のBMP文字だけを渡す。 */
+    jstring java_title = (*env)->NewStringUTF(env, title);
+    if (clear_exception(env, "alarm title") || java_title == NULL) {
+        goto cleanup;
+    }
+    java_body = (*env)->NewStringUTF(env, body);
+    if (clear_exception(env, "alarm body") || java_body == NULL) {
+        goto cleanup;
+    }
+
+    jint accepted = (*env)->CallStaticIntMethod(
+        env, bridge.bridge_class, bridge.alarm_schedule, (jint)id, (jlong)at_utc_ms,
+        (jboolean)(snooze_allowed ? JNI_TRUE : JNI_FALSE), (jint)NK_ALARM_RING_TIMEOUT_MS,
+        java_title, java_body);
+    if (!clear_exception(env, "alarmSchedule")) {
+        result = alarm_result(accepted);
+    }
+
+cleanup:
+    if (java_body != NULL) {
+        (*env)->DeleteLocalRef(env, java_body);
+    }
+    if (java_title != NULL) {
+        (*env)->DeleteLocalRef(env, java_title);
+    }
+    return result;
+}
+
+/* 未発火の予約を取り消し、Kotlin側の失敗をCに返す。 */
+nk_result nk_android_bridge_alarm_cancel(int id) {
+    if (id < 1 || id > 99999) {
+        return NK_ERROR_ARGUMENT;
+    }
+    JNIEnv *env = current_env();
+    if (env == NULL) {
+        return NK_ERROR_IO;
+    }
+    jint result =
+        (*env)->CallStaticIntMethod(env, bridge.bridge_class, bridge.alarm_cancel, (jint)id);
+    if (clear_exception(env, "alarmCancel")) {
+        return NK_ERROR_IO;
+    }
+    return alarm_result(result);
+}
+
+// 指定されたAndroid機能の許可状態を問い合わせる。
+nk_result nk_android_bridge_capability(int cap, int *out_allowed) {
+    if (out_allowed == NULL)
+        return NK_ERROR_ARGUMENT;
+
     *out_allowed = 0;
-    env = current_env();
-    if (env == NULL || bridge.capability_fn == NULL) {
+
+    JNIEnv *env = current_env();
+
+    if (env == NULL || bridge.capability_fn == NULL)
         return NK_ERROR_IO;
-    }
-    allowed =
+
+    jboolean allowed =
         (*env)->CallStaticBooleanMethod(env, bridge.bridge_class, bridge.capability_fn, (jint)cap);
-    if (clear_exception(env, "capability")) {
+
+    if (clear_exception(env, "capability"))
         return NK_ERROR_IO;
-    }
+
     *out_allowed = allowed == JNI_TRUE;
     return NK_OK;
 }
 
+// 通知の許可状態を、共通の許可確認処理で問い合わせる。
 nk_result nk_android_bridge_notifications_allowed(int *out_allowed) {
-    /* NativeBridge.CAP_NOTIFICATIONS = 2. */
     return nk_android_bridge_capability(2, out_allowed);
 }
 
@@ -503,6 +680,8 @@ JNIEXPORT void JNICALL Java_io_github_mikan32_nemunoki_platform_NativeBridge_nat
         return;
     }
     atomic_store(&night_state, (int)state);
+    // サービスが止まった場合は、音声側にも停止を伝える。
+    nk_android_bridge_night_observe((int)state);
     if (state != NK_ANDROID_NIGHT_STARTED) {
         nk_android_accel_request_stop();
     }
@@ -518,12 +697,36 @@ JNIEXPORT void JNICALL Java_io_github_mikan32_nemunoki_platform_NativeBridge_nat
     (void)env;
     (void)bridge_class;
 
-    /* 自動モードのアラーム到来（id=201 または kind=SCHED_ALARM(0)） */
-    if (id == NK_AUTOMODE_SCHED_ID_ALARM || kind == 0) {
-        ensure_android_automode_ready();
-        nk_result rc = nk_automode_on_scheduled_alarm();
-        (void)__android_log_print(rc == NK_OK ? ANDROID_LOG_INFO : ANDROID_LOG_WARN, NK_BRIDGE_TAG,
-                                  "Scheduled automode alarm (id=%d) result=%d", (int)id, (int)rc);
+    // 手動と自動モードのアラームを、予約IDを保ったままCへ渡す。
+    if (nk_android_alarm_runtime_accepts_id((int)id) || kind == 0) {
+        if (kind != 0 || !nk_android_alarm_runtime_accepts_id((int)id)) {
+            (void)__android_log_print(ANDROID_LOG_WARN, NK_BRIDGE_TAG,
+                                      "Ignored alarm notification: id=%d kind=%d", (int)id,
+                                      (int)kind);
+            return;
+        }
+
+        int64_t elapsed_ms = 0;
+        nk_result clock_result = nk_android_bridge_alarm_elapsed_ms(&elapsed_ms);
+
+        if (clock_result != NK_OK ||
+            !nk_android_alarm_events_on_scheduled((int)id, (int)kind, elapsed_ms))
+            (void)__android_log_print(ANDROID_LOG_ERROR, NK_BRIDGE_TAG,
+                                      "Failed to queue alarm: id=%d", (int)id);
+
+        // 画面が開いていなくても、届いた鳴動通知をC側で処理する。
+        (void)nk_android_alarm_runtime_process();
+
+        // 自動モードの処理は、そのアラームIDの場合だけ呼ぶ。
+        if (id == NK_AUTOMODE_SCHED_ID_ALARM) {
+            ensure_android_automode_ready();
+            nk_result rc = nk_automode_on_scheduled_alarm();
+
+            (void)__android_log_print(rc == NK_OK ? ANDROID_LOG_INFO : ANDROID_LOG_WARN,
+                                      NK_BRIDGE_TAG, "Scheduled automode alarm (id=%d) result=%d",
+                                      (int)id, (int)rc);
+        }
+
         return;
     }
 
@@ -576,7 +779,30 @@ Java_io_github_mikan32_nemunoki_platform_NativeBridge_nativeOnNotificationAction
     (void)env;
     (void)bridge_class;
     (void)timeout_ms;
-    /* NativeBridge.ACT_STOP_TRACKING = 2. */
+    // NativeBridge.ACT_SNOOZE=0、ACT_STOP_ALARM=1をCへ渡す。
+    if (action == 0 || action == 1) {
+        if (!nk_android_alarm_runtime_accepts_id((int)id)) {
+            (void)__android_log_print(ANDROID_LOG_WARN, NK_BRIDGE_TAG,
+                                      "Ignored alarm action: action=%d id=%d", (int)action,
+                                      (int)id);
+            return;
+        }
+
+        int64_t elapsed_ms = 0;
+        nk_result clock_result = nk_android_bridge_alarm_elapsed_ms(&elapsed_ms);
+
+        if (clock_result != NK_OK ||
+            !nk_android_alarm_events_on_action((int)action, (int)id, elapsed_ms))
+            (void)__android_log_print(ANDROID_LOG_ERROR, NK_BRIDGE_TAG,
+                                      "Failed to queue alarm action: action=%d id=%d", (int)action,
+                                      (int)id);
+
+        // 通知ボタンの操作は、JNIの呼び出し中に処理する。
+        (void)nk_android_alarm_runtime_process();
+
+        return;
+    }
+    // 通知の計測停止操作を、共通の操作番号で判定する。
     if (action == NK_AUTOMODE_ACT_STOP_TRACKING) {
         nk_result result = nk_android_bridge_night_stop();
         (void)__android_log_print(result == NK_OK ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR,
@@ -594,4 +820,153 @@ Java_io_github_mikan32_nemunoki_platform_NativeBridge_nativeOnNotificationAction
     }
 }
 
-/* END NK_ANDROID_BRIDGE_C */
+// Androidの起動からの経過時間を取得する。端末のスリープ時間も含める。
+nk_result nk_android_bridge_alarm_elapsed_ms(int64_t *out_ms) {
+    if (out_ms == NULL)
+        return NK_ERROR_ARGUMENT;
+
+    struct timespec now;
+
+    if (clock_gettime(CLOCK_BOOTTIME, &now) != 0)
+        return NK_ERROR_IO;
+
+    if (now.tv_sec < 0 || now.tv_nsec < 0 || now.tv_nsec >= 1000000000L ||
+        (uint64_t)now.tv_sec > (uint64_t)((INT64_MAX - 999) / 1000))
+        return NK_ERROR_IO;
+
+    *out_ms = (int64_t)now.tv_sec * INT64_C(1000) + (int64_t)now.tv_nsec / INT64_C(1000000);
+
+    return NK_OK;
+}
+
+// 既存のKotlin関数へ鳴動停止を依頼する。NK_OKはJNI呼び出しの完了を表す。
+nk_result nk_android_bridge_alarm_ringing_stop(int id) {
+    if (id < 1 || id > 99999)
+        return NK_ERROR_ARGUMENT;
+
+    if (bridge.alarm_ringing_stop == NULL)
+        return NK_ERROR_NOT_RUNNING;
+
+    JNIEnv *env = current_env();
+
+    if (env == NULL)
+        return NK_ERROR_IO;
+
+    (*env)->CallStaticVoidMethod(env, bridge.bridge_class, bridge.alarm_ringing_stop, (jint)id);
+
+    return clear_exception(env, "alarmRingingStop") ? NK_ERROR_IO : NK_OK;
+}
+
+// 現在のUTCミリ秒を取得し、範囲を確認してから結果を書き込む。
+nk_result nk_android_bridge_alarm_utc_ms(int64_t *out_ms) {
+    if (out_ms == NULL)
+        return NK_ERROR_ARGUMENT;
+
+    struct timespec now;
+
+    if (clock_gettime(CLOCK_REALTIME, &now) != 0 || now.tv_sec < 0 || now.tv_nsec < 0 ||
+        now.tv_nsec >= 1000000000L || (uint64_t)now.tv_sec > (uint64_t)((INT64_MAX - 999) / 1000))
+        return NK_ERROR_IO;
+
+    *out_ms = (int64_t)now.tv_sec * INT64_C(1000) + now.tv_nsec / INT64_C(1000000);
+
+    return NK_OK;
+}
+
+// 保存キーは通常IDだけにし、スヌーズ用IDで別の記録を作らない。
+static bool checkpoint_alarm_id(int alarm_id) {
+    return alarm_id == NK_ANDROID_USER_ALARM_ID || alarm_id == NK_AUTOMODE_SCHED_ID_ALARM;
+}
+
+// 片方だけ実装されている場合も、保存・復元機能は未接続として扱う。
+bool nk_android_bridge_alarm_checkpoint_supported(void) {
+    return bridge.bridge_class != NULL && bridge.checkpoint_read != NULL &&
+           bridge.checkpoint_write != NULL;
+}
+
+// LongArrayをローカル参照として受け取り、全項目を検証してから返す。
+nk_result nk_android_bridge_alarm_checkpoint_read(int alarm_id,
+                                                  nk_alarm_checkpoint *out_checkpoint) {
+    if (!checkpoint_alarm_id(alarm_id) || out_checkpoint == NULL)
+        return NK_ERROR_ARGUMENT;
+    if (!nk_android_bridge_alarm_checkpoint_supported())
+        return NK_ERROR_NOT_RUNNING;
+
+    JNIEnv *env = current_env();
+    if (env == NULL)
+        return NK_ERROR_IO;
+
+    nk_result result = NK_ERROR_IO;
+    jlongArray array = (jlongArray)(*env)->CallStaticObjectMethod(
+        env, bridge.bridge_class, bridge.checkpoint_read, (jint)alarm_id);
+
+    if (clear_exception(env, "alarmCheckpointRead"))
+        goto cleanup;
+    if (array == NULL)
+        return NK_ERROR_NOT_RUNNING;
+
+    jsize length = (*env)->GetArrayLength(env, array);
+    if (clear_exception(env, "checkpoint length") || length != NK_ALARM_CHECKPOINT_FIELDS)
+        goto cleanup;
+
+    jlong java_values[NK_ALARM_CHECKPOINT_FIELDS];
+    (*env)->GetLongArrayRegion(env, array, 0, length, java_values);
+    if (clear_exception(env, "read checkpoint values"))
+        goto cleanup;
+
+    // jlongとint64_tの配列をポインタのキャストで共有せず、値ごとにコピーする。
+    int64_t values[NK_ALARM_CHECKPOINT_FIELDS];
+    for (size_t i = 0; i < NK_ALARM_CHECKPOINT_FIELDS; ++i)
+        values[i] = (int64_t)java_values[i];
+
+    nk_alarm_checkpoint checkpoint;
+    if (nk_alarm_checkpoint_decode(values, NK_ALARM_CHECKPOINT_FIELDS, &checkpoint) &&
+        checkpoint.alarm_id == alarm_id) {
+        *out_checkpoint = checkpoint;
+        result = NK_OK;
+    }
+
+cleanup:
+    if (array != NULL)
+        (*env)->DeleteLocalRef(env, array);
+    return result;
+}
+
+// 8項目をLongArrayで渡し、保存完了のtrueを受け取った場合だけ成功にする。
+nk_result nk_android_bridge_alarm_checkpoint_write(const nk_alarm_checkpoint *checkpoint) {
+    int64_t values[NK_ALARM_CHECKPOINT_FIELDS];
+    if (!nk_alarm_checkpoint_encode(checkpoint, values, NK_ALARM_CHECKPOINT_FIELDS) ||
+        !checkpoint_alarm_id(checkpoint->alarm_id))
+        return NK_ERROR_ARGUMENT;
+    if (!nk_android_bridge_alarm_checkpoint_supported())
+        return NK_ERROR_NOT_RUNNING;
+
+    JNIEnv *env = current_env();
+    if (env == NULL)
+        return NK_ERROR_IO;
+
+    jlongArray array = (*env)->NewLongArray(env, NK_ALARM_CHECKPOINT_FIELDS);
+    if (clear_exception(env, "new checkpoint array") || array == NULL) {
+        if (array != NULL)
+            (*env)->DeleteLocalRef(env, array);
+        return NK_ERROR_MEMORY;
+    }
+
+    nk_result result = NK_ERROR_IO;
+    jlong java_values[NK_ALARM_CHECKPOINT_FIELDS];
+    for (size_t i = 0; i < NK_ALARM_CHECKPOINT_FIELDS; ++i)
+        java_values[i] = (jlong)values[i];
+
+    (*env)->SetLongArrayRegion(env, array, 0, NK_ALARM_CHECKPOINT_FIELDS, java_values);
+    if (clear_exception(env, "write checkpoint values"))
+        goto cleanup;
+
+    jboolean saved = (*env)->CallStaticBooleanMethod(
+        env, bridge.bridge_class, bridge.checkpoint_write, (jint)checkpoint->alarm_id, array);
+    if (!clear_exception(env, "alarmCheckpointWrite") && saved == JNI_TRUE)
+        result = NK_OK;
+
+cleanup:
+    (*env)->DeleteLocalRef(env, array);
+    return result;
+}

@@ -48,12 +48,31 @@ add_executable(test_nk_db unit/data/test_nk_db.c)
 target_link_libraries(test_nk_db PRIVATE nk_data nk_unity nk_options)
 add_test(NAME data.db COMMAND test_nk_db)
 
-# Acquisition, persistence and replay tests share the same SQLCipher and Unity targets.
+# テストを作成し、必要なライブラリと接続して登録する。
 function(nk_add_core_test target source test_name)
     add_executable(${target} ${source})
     target_link_libraries(${target} PRIVATE nk_options nk_unity ${ARGN})
     add_test(NAME ${test_name} COMMAND ${target})
 endfunction()
+
+if(NK_BUILD_PC_UI)
+    # Android用の描画・入力処理を、PC上で確かめる。
+    nk_add_core_test(nk_android_lvgl_check unit/ui/test_android_lvgl.c
+        platform.android_lvgl nk_ui SDL3::SDL3)
+    target_sources(nk_android_lvgl_check PRIVATE
+        "${PROJECT_SOURCE_DIR}/platform/android/c/android_lvgl.c")
+    target_include_directories(nk_android_lvgl_check PRIVATE
+        "${PROJECT_SOURCE_DIR}/platform/android/c")
+    target_compile_definitions(nk_android_lvgl_check PRIVATE
+        NK_ANDROID_UI_TEST_FONT="${PROJECT_SOURCE_DIR}/assets/fonts/NotoSansJP-Regular.ttf")
+endif()
+# Androidへの日時選択と予約の接続を、OS呼び出しを代行して確認する。
+nk_add_core_test(nk_android_alarm_schedule_check unit/android_alarm_schedule_check.c
+    platform.android_alarm_schedule nk_alarm nk_common)
+target_sources(nk_android_alarm_schedule_check PRIVATE
+    "${PROJECT_SOURCE_DIR}/platform/android/c/android_alarm_schedule.c")
+target_include_directories(nk_android_alarm_schedule_check PRIVATE
+    "${PROJECT_SOURCE_DIR}/platform/android/c")
 nk_add_core_test(nk_sqlcipher_check unit/sqlcipher_check.c sqlcipher_check nk_data)
 nk_add_core_test(nk_data_check unit/data_check.c data_encryption nk_data)
 nk_add_core_test(nk_session_check unit/session_check.c session_consent nk_session)
@@ -120,6 +139,12 @@ nk_add_core_test(nk_app_feedback_inputs_check unit/app_feedback_inputs_check.c a
 nk_add_core_test(nk_app_feedback_generate_check unit/app_feedback_generate_check.c app.feedback_generate nk_app_analysis)
 nk_add_core_test(nk_app_feedback_history_check unit/app_feedback_history_check.c app.feedback_history nk_app_analysis)
 nk_add_core_test(nk_app_analysis_job_check unit/app_analysis_job_check.c app.analysis_job nk_app_analysis)
+nk_add_core_test(nk_alarm_schedule_check unit/alarm_schedule_check.c alarm.schedule nk_alarm)
+nk_add_core_test(nk_alarm_settings_check unit/alarm_settings_check.c alarm.settings nk_alarm)
+nk_add_core_test(nk_ui_alarm_check unit/ui/test_ui_alarm.c ui.alarm nk_ui)
+nk_add_core_test(nk_alarm_settings_data_check unit/data/test_alarm_settings.c data.alarm_settings nk_data)
+nk_add_core_test(nk_ui_alarm_storage_check unit/ui/test_ui_alarm_storage.c ui.alarm_storage nk_ui)
+nk_add_core_test(nk_alarm_next_check unit/alarm_next_check.c alarm.next nk_alarm)
 
 if(TARGET SDL3::SDL3)
     nk_add_core_test(
@@ -175,6 +200,27 @@ nk_add_core_test(
     nk_app_analysis
 )
 
+nk_add_core_test(
+    nk_alarm_check
+    unit/alarm_check.c
+    alarm.snooze
+    nk_alarm
+)
+
+nk_add_core_test(
+    nk_alarm_state_check
+    unit/alarm_state_check.c
+    alarm.state
+    nk_alarm
+)
+
+nk_add_core_test(
+    nk_alarm_timer_check
+    unit/alarm_timer_check.c
+    alarm.timer
+    nk_alarm
+)
+
 # Python参照実装・固定期待値・C版の分析と保存結果を比較する。
 add_executable(nk_analysis_golden_check unit/analysis_golden_check.c)
 target_link_libraries(nk_analysis_golden_check PRIVATE nk_options nk_app_analysis)
@@ -196,3 +242,189 @@ add_test(
 )
 
 set_tests_properties(analysis.golden PROPERTIES TIMEOUT 180)
+
+
+# NT-03：停止依頼・停止確認中・失敗後の再操作と時計表示を確認する。
+if(NK_BUILD_PC_UI)
+    add_executable(
+        nk_ui_alarm_ringing_check
+        unit/ui/test_ui_alarm_ringing.c
+    )
+    target_link_libraries(nk_ui_alarm_ringing_check PRIVATE
+        nk_ui
+        nk_alarm
+        nk_unity
+        nk_options
+    )
+    add_test(
+        NAME ui.alarm_ringing
+        COMMAND nk_ui_alarm_ringing_check
+    )
+endif()
+
+# アラーム通知の順序・満杯時の扱い・複数スレッドからの登録を確認する。
+if(TARGET SDL3::SDL3)
+    nk_add_core_test(
+        nk_alarm_events_check
+        unit/alarm_events_check.c
+        alarm.events
+        nk_alarm
+        SDL3::SDL3
+    )
+    set_tests_properties(alarm.events PROPERTIES TIMEOUT 15)
+endif()
+
+# Androidの通知番号を、Cのアラーム通知へ正しく変換できるか確認する。
+nk_add_core_test(
+    nk_android_alarm_events_check
+    unit/android_alarm_events_check.c
+    platform.android_alarm_events
+    nk_alarm
+)
+
+target_sources(nk_android_alarm_events_check PRIVATE
+    "${PROJECT_SOURCE_DIR}/platform/android/c/android_alarm_events.c"
+)
+
+target_include_directories(nk_android_alarm_events_check PRIVATE
+    "${PROJECT_SOURCE_DIR}/platform/android/c"
+)
+# 停止・スヌーズ・10分停止と、操作失敗時の状態保持を確認する。
+nk_add_core_test(
+    nk_alarm_control_check
+    unit/alarm_control_check.c
+    alarm.control
+    nk_alarm
+)
+
+nk_add_core_test(
+    nk_alarm_calendar_check
+    unit/alarm_calendar_check.c
+    alarm.calendar
+    nk_alarm
+)
+
+nk_add_core_test(
+    nk_alarm_checkpoint_check
+    unit/alarm_checkpoint_check.c
+    alarm.checkpoint
+    nk_alarm
+)
+
+nk_add_core_test(
+    nk_android_alarm_runtime_check
+    unit/android_alarm_runtime_check.c
+    platform.android_alarm_runtime
+    nk_alarm
+    SDL3::SDL3
+)
+
+target_sources(nk_android_alarm_runtime_check PRIVATE
+    "${PROJECT_SOURCE_DIR}/platform/android/c/android_alarm_runtime.c"
+    "${PROJECT_SOURCE_DIR}/platform/android/c/android_alarm_events.c"
+)
+
+target_include_directories(nk_android_alarm_runtime_check PRIVATE
+    "${PROJECT_SOURCE_DIR}/platform/android/c"
+    "${PROJECT_SOURCE_DIR}/src/common"
+    "${PROJECT_SOURCE_DIR}/src/automode"
+)
+
+target_compile_definitions(nk_android_alarm_runtime_check PRIVATE
+    NK_ANDROID_ALARM_RUNTIME_TEST=1
+)
+
+# 保存値の変換と、不正データを拒否する処理を確認する。
+nk_add_core_test(
+    nk_alarm_checkpoint_codec_check
+    unit/alarm_checkpoint_codec_check.c
+    alarm.checkpoint_codec
+    nk_alarm
+)
+
+# 生成ノイズの連続性・出力範囲・種類ごとの性質を確認する。
+nk_add_core_test(
+    nk_sound_noise_check
+    unit/sound_noise_check.c
+    sound.noise
+    nk_sound
+)
+
+# 音声デバイスなしで、タイマーとフェードの境界を検証する。
+nk_add_core_test(
+    nk_sound_envelope_check
+    unit/sound_envelope_check.c
+    sound.envelope
+    nk_sound
+)
+
+if(TARGET nk_sound_player)
+    # 自動テストではダミーデバイスを使う。
+    nk_add_core_test(
+        nk_sound_player_check
+        unit/sound_player_check.c
+        sound.player
+        nk_sound_player
+    )
+
+    # 実際に音を聞くための手動確認用。CTestからは実行しない。
+    add_executable(nk_sound_preview manual/sound_preview.c)
+    target_link_libraries(nk_sound_preview PRIVATE nk_sound_player nk_options)
+endif()
+
+# サウンド欄の操作と、再生状態・終了処理を確認する。
+if(TARGET nk_ui AND TARGET nk_sound_player)
+    nk_add_core_test(
+        nk_ui_sound_check
+        unit/ui/test_ui_sound.c
+        ui.sound
+        nk_ui
+        SDL3::SDL3
+    )
+endif()
+
+# JNIを置き換え、計測と再生によるサービス共有を確認する。
+if(TARGET SDL3::SDL3)
+    nk_add_core_test(
+        nk_android_night_service_check
+        unit/android_night_service_check.c
+        platform.android_night_service
+        nk_alarm
+        nk_events
+        SDL3::SDL3
+    )
+
+    target_sources(nk_android_night_service_check PRIVATE
+        "${PROJECT_SOURCE_DIR}/platform/android/c/android_night_service.c"
+    )
+
+    target_include_directories(nk_android_night_service_check PRIVATE
+        "${PROJECT_SOURCE_DIR}/platform/android/c"
+    )
+
+    target_compile_definitions(nk_android_night_service_check PRIVATE
+        NK_ANDROID_NIGHT_SERVICE_TESTING
+    )
+endif()
+
+# 実際の同梱音源で、Oggの復号・終端の折り返し・再生切り替えを確認する。
+if(TARGET nk_sound_player)
+    nk_add_core_test(
+        nk_sound_ogg_check
+        unit/sound_ogg_check.c
+        sound.ogg
+        nk_sound_player
+    )
+
+    set_tests_properties(sound.ogg PROPERTIES
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+        TIMEOUT 15
+    )
+endif()
+
+# 同梱音源を相対パスから読めるよう、UIテストの作業場所をそろえる。
+if(TARGET nk_ui AND TARGET nk_sound_player)
+    set_tests_properties(ui.sound PROPERTIES
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+    )
+endif()

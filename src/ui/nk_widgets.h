@@ -4,9 +4,11 @@
 #include "curtain.h"
 #include "nk_ui_store.h"
 
-/* ---------------------------------------------------------------- UX-7 部品（4 種） */
+/* ---------------------------------------------------------------- UX-7 部品（4
+ * 種） */
 
-/* 帯・注意の行のトーン（赤は絶対に使わず、オレンジ NK_SERIOUS まで：UX-7 / UX-8） */
+/* 帯・注意の行のトーン（赤は絶対に使わず、オレンジ NK_SERIOUS まで：UX-7 /
+ * UX-8） */
 typedef enum nk_banner_tone {
     NK_BANNER_PROGRESS = 0, /* 途中状態（保存中・分析中）：くるくる＋NK_SERIES */
     NK_BANNER_INFO,         /* 情報・控えめな案内 */
@@ -25,12 +27,31 @@ typedef struct nk_banner_config {
     lv_event_cb_t on_dismiss; /* 明示的確認用の閉じるコールバック（任意） */
 } nk_banner_config;
 
-/* 1. nk_banner: 状態の帯（画面上部に 1 つだけ。アイコン/くるくる＋2 行の文＋次の行動） */
+/* 1. nk_banner: 状態の帯（画面上部に 1 つだけ。アイコン/くるくる＋2
+ * 行の文＋次の行動） */
 lv_obj_t *nk_banner_create(lv_obj_t *parent, const nk_banner_config *cfg);
 /* 既存呼び出し互換の簡易ラッパー */
 lv_obj_t *nk_banner(lv_obj_t *parent, const char *text, bool warn);
 
-/* 2. nk_notice_row: 注意の行（カードの中・横並び：電池、マイク、通知、全画面通知） */
+/* 2. nk_hypnogram: 睡眠段階の帯（LG-01 概要 / LG-02
+ * 詳細・欠損点線枠＋イベント印） */
+lv_obj_t *nk_hypnogram_band(lv_obj_t *parent, const nk_sleep_record *rec);
+lv_obj_t *nk_hypnogram_detail(lv_obj_t *parent, const nk_sleep_record *rec);
+
+/* 3. nk_rhythm: 就寝〜起床時刻のリズム帯グラフ（UX-4 1章 #5） */
+lv_obj_t *nk_rhythm(lv_obj_t *parent, const nk_sleep_record *const *week_days, int day_count);
+
+/* 4. nk_advice_card: AIフィードバック・アドバイスカード（UX-3 #7 / UX-4 #6） */
+lv_obj_t *nk_advice_card(lv_obj_t *parent, const char *caption, const char *text,
+                         bool show_all_link);
+
+/* サブ画面・モーダル表示（ST-03 / AD-01 / NT-04 / ST-02 / ST-04 / 気分記録 /
+ * 削除確認） */
+lv_obj_t *nk_modal_create(
+    const char *title); // 既存の戻る操作で閉じられるモーダルを作り、部品を置くパネルを返す。
+
+/* 2. nk_notice_row:
+ * 注意の行（カードの中・横並び：電池、マイク、通知、全画面通知） */
 typedef struct nk_notice_row_config {
     nk_banner_tone tone;
     const char *title;
@@ -42,7 +63,8 @@ typedef struct nk_notice_row_config {
 
 lv_obj_t *nk_notice_row(lv_obj_t *parent, const nk_notice_row_config *cfg);
 
-/* 3. nk_op_result: 操作結果の 4 状態（依頼中・成功確認済み・失敗・未確認 + 待機） */
+/* 3. nk_op_result: 操作結果の 4 状態（依頼中・成功確認済み・失敗・未確認 +
+ * 待機） */
 typedef enum nk_op_result_state {
     NK_OP_RESULT_IDLE = 0,
     NK_OP_RESULT_PENDING,    /* 依頼中（くるくる） */
@@ -82,9 +104,11 @@ typedef struct nk_empty_config {
 
 lv_obj_t *nk_empty(lv_obj_t *parent, const nk_empty_config *cfg);
 
-/* ---------------------------------------------------------------- 睡眠グラフ・カード部品 */
+/* ----------------------------------------------------------------
+ * 睡眠グラフ・カード部品 */
 
-/* nk_hypnogram: 睡眠段階の帯（LG-01 概要 / LG-02 詳細・欠損斜線＋イベント印） */
+/* nk_hypnogram: 睡眠段階の帯（LG-01 概要 / LG-02 詳細・欠損斜線＋イベント印）
+ */
 lv_obj_t *nk_hypnogram_band(lv_obj_t *parent, const nk_sleep_record *rec);
 lv_obj_t *nk_hypnogram_detail(lv_obj_t *parent, const nk_sleep_record *rec);
 
@@ -95,7 +119,10 @@ lv_obj_t *nk_rhythm(lv_obj_t *parent, const nk_sleep_record *const *week_days, i
 lv_obj_t *nk_advice_card(lv_obj_t *parent, const char *caption, const char *text,
                          bool show_all_link);
 
-/* ---------------------------------------------------------------- サブ画面・モーダル */
+/* ----------------------------------------------------------------
+ * サブ画面・モーダル */
+// モーダルを作り、内容を配置するパネルを返す。既存の戻る操作で閉じられる。
+lv_obj_t *nk_modal_create(const char *title);
 void nk_modal_close(void);
 bool nk_modal_is_open(void);
 void nk_open_help_st03(void);

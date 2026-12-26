@@ -7,6 +7,7 @@
 #include "pc_debug.h"
 #include "ui.h"
 #include "ui_agreement.h"
+#include "ui_alarm.h"
 #include "ui_font.h"
 #include "ui_permissions.h"
 #include "ui_privacy_settings.h"
@@ -15,8 +16,11 @@
 #include <SDL3/SDL_main.h>
 #include <string.h>
 
-#define WINDOW_WIDTH   390
-#define WINDOW_HEIGHT  844
+// mainの共通UIに合わせた画面サイズ。
+#define WINDOW_WIDTH  390
+#define WINDOW_HEIGHT 844
+
+// キーボード入力を一時的に保持する件数。
 #define KBD_QUEUE_SIZE 512
 
 static lv_display_t *s_disp = NULL;
@@ -29,14 +33,18 @@ static SDL_Texture *s_texture = NULL;
 static void *s_font_data = NULL;
 static size_t s_font_size = 0;
 static bool s_running = true;
+// CS-8側の初期化処理などで発生した終了コードを保持する。
+static int s_exit_code;
+
+// PCデバッグ機能が画面を保存するときに使う描画内容。
 static uint32_t s_capture_fb[WINDOW_WIDTH * WINDOW_HEIGHT];
 
+// キーボード入力の待ち行列と、現在の押下状態。
 static uint32_t s_kbd_queue[KBD_QUEUE_SIZE];
 static size_t s_kbd_head = 0;
 static size_t s_kbd_tail = 0;
 static uint32_t s_kbd_last_key = 0;
 static bool s_kbd_pressed = false;
-
 static void goto_permissions(void);
 static void goto_main_ui(void);
 
@@ -148,13 +156,24 @@ static void request_sdl3_permissions(void) {
     nk_ui_permissions_set_notification_status(NK_PERM_STATUS_GRANTED);
 }
 
+/* 既存UIを初期化したあと、暗号化DBからアラーム設定を読み込む。 */
+static void start_main_ui(void) {
+    nk_ui_init();
+    nk_result result = nk_ui_alarm_attach_database(nk_db_get_data());
+    if (result != NK_OK) {
+        SDL_Log("Could not load alarm settings: %d", (int)result);
+        s_exit_code = 1;
+        s_running = false;
+    }
+}
+
 // 次のイベントループ周回で安全に権限画面を破棄してホーム画面（HM-01）を開く
 static void switch_to_main_ui_async(void *unused) {
     (void)unused;
     lv_obj_t *main_scr = lv_obj_create(NULL);
     lv_screen_load(main_scr);
     nk_ui_permissions_destroy();
-    nk_ui_init();
+    start_main_ui();
 }
 
 static void goto_main_ui(void) {
@@ -213,22 +232,32 @@ int main(int argc, char *argv[]) {
 
     (void)nk_events_init();
 
-    // DB初期化と保存済み同意状態・中断計測の確認
     const char *dev_key = "nemunoki_dev_key";
+
+    // 画面キャプチャ専用の起動では、保存済みDBを開かない。
     if (!headless_capture) {
-        nk_db_open("nemunoki_dev.db", dev_key, (int)strlen(dev_key));
+        if (nk_db_open("nemunoki_pc_encrypted.db", dev_key, (int)strlen(dev_key)) != SQLITE_OK) {
+            SDL_Log("Cannot open the encrypted PC development database");
+            SDL_Quit();
+            return 1;
+        }
+
         nk_data_consent_init();
     }
 
+    // 通常起動ではウィンドウを1つ作る。キャプチャ専用の起動では作らない。
     if (!headless_capture) {
         s_window = SDL_CreateWindow("nemunoki", WINDOW_WIDTH, WINDOW_HEIGHT, 0);
+
         if (s_window == NULL) {
             SDL_Log("SDL_CreateWindow failed: %s", SDL_GetError());
             nk_db_close();
             SDL_Quit();
             return 1;
         }
+
         s_renderer = SDL_CreateRenderer(s_window, NULL);
+
         if (s_renderer == NULL) {
             SDL_Log("SDL_CreateRenderer failed: %s", SDL_GetError());
             SDL_DestroyWindow(s_window);
@@ -236,8 +265,10 @@ int main(int argc, char *argv[]) {
             SDL_Quit();
             return 1;
         }
+
         s_texture = SDL_CreateTexture(s_renderer, SDL_PIXELFORMAT_ARGB8888,
                                       SDL_TEXTUREACCESS_STREAMING, WINDOW_WIDTH, WINDOW_HEIGHT);
+
         if (s_texture == NULL) {
             SDL_Log("SDL_CreateTexture failed: %s", SDL_GetError());
             SDL_DestroyRenderer(s_renderer);
@@ -306,17 +337,26 @@ int main(int argc, char *argv[]) {
         bool is_reagree = nk_data_consent_is_agreed();
         nk_ui_agreement_create(goto_permissions, is_reagree);
     } else {
-        nk_ui_init();
+        // CS-8側で使用していた開始処理を残す。
+        start_main_ui();
+
+        // mainで追加された中断計測の確認と、電池状態の取得を行う。
         (void)nk_app_state_check_interrupted_db(nk_db_get_data());
         nk_app_state_refresh_battery();
+
+        // PCデバッグ用の時刻早送りを反映する。
         if (dbg_opts.fast_forward_min != 0) {
             nk_app_state_fast_forward_ms(dbg_opts.fast_forward_min * INT64_C(60000));
         }
+
+        // 指定されたデバッグ画面、または確認対象の状態を開く。
         if (dbg_opts.open_debug_screen) {
             nk_ui_open(NK_UI_DEBUG);
         } else if (dbg_opts.initial_state != NK_UX7_NONE) {
             nk_app_state_set_debug_state(dbg_opts.initial_state);
+
             const nk_ux7_state_meta *meta = nk_ux7_state_info(dbg_opts.initial_state);
+
             if (meta != NULL) {
                 nk_ui_open(meta->default_screen);
             }
@@ -374,5 +414,5 @@ int main(int argc, char *argv[]) {
     SDL_DestroyWindow(s_window);
     SDL_Quit();
 
-    return 0;
+    return s_exit_code;
 }

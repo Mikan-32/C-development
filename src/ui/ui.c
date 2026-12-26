@@ -7,7 +7,10 @@
 #include "nk_events.h"
 #include "nk_ux7.h"
 #include "nk_widgets.h"
+#include "ui_alarm.h"
+#include "ui_alarm_ringing.h"
 #include "ui_internal.h"
+#include "ui_sound.h"
 
 #include <SDL3/SDL.h>
 #include <stdint.h>
@@ -28,9 +31,46 @@ static struct {
     lv_obj_t *tab_labels[TAB_COUNT];
     lv_obj_t *tab_marks[TAB_COUNT];
     nk_ui_screen current;
+
 } s_ui;
 
-/* 寝床に入った 23:20 から順に。合計 7 時間 32 分（覚醒 54 分、深い眠り 72 分） */
+static nk_ui_platform_actions s_platform_actions;
+
+/* OS側の処理へ進む入口を登録する。画面自体は共有UIのままにする。 */
+void nk_ui_set_platform_actions(const nk_ui_platform_actions *actions) {
+    s_platform_actions = actions != NULL ? *actions : (nk_ui_platform_actions){0};
+}
+
+/* 主ボタンが押されたら、登録されたアプリ側の操作を呼び出す。 */
+static void on_measurement_action_clicked(lv_event_t *event) {
+    (void)event;
+    if (s_platform_actions.open_measurement != NULL)
+        s_platform_actions.open_measurement(s_platform_actions.userdata);
+}
+
+// 実機用の計測操作をボタンへ接続し、接続できた場合はtrueを返す。
+bool nk_bind_measurement_action(lv_obj_t *button) {
+    if (button == NULL || s_platform_actions.open_measurement == NULL)
+        return false;
+
+    if (s_platform_actions.measurement_label != NULL)
+        lv_label_set_text(lv_obj_get_child(button, 0), s_platform_actions.measurement_label);
+
+    lv_obj_add_event_cb(button, on_measurement_action_clicked, LV_EVENT_CLICKED, NULL);
+
+    return true;
+}
+
+/* アプリ側のデータ管理があれば、共有画面の試作処理より先にそちらへ渡す。 */
+bool nk_dispatch_data_action(void) {
+    if (s_platform_actions.open_data == NULL)
+        return false;
+    s_platform_actions.open_data(s_platform_actions.userdata);
+    return true;
+}
+
+/* 寝床に入った 23:20 から順に。合計 7 時間 32 分（覚醒 54 分、深い眠り 72 分）
+ */
 const nk_segment nk_demo_segments[] = {
     {NK_STAGE_WAKE, 28}, {NK_STAGE_LIGHT, 20}, {NK_STAGE_DEEP, 40}, {NK_STAGE_LIGHT, 40},
     {NK_STAGE_WAKE, 6},  {NK_STAGE_LIGHT, 30}, {NK_STAGE_DEEP, 22}, {NK_STAGE_LIGHT, 100},
@@ -50,7 +90,8 @@ lv_color_t nk_stage_color(nk_stage stage) {
     }
 }
 
-/* ---------------------------------------------------------------- 画面の切り替え */
+/* ----------------------------------------------------------------
+ * 画面の切り替え */
 
 static int tab_of(nk_ui_screen screen) {
     switch (screen) {
@@ -73,7 +114,7 @@ static int tab_of(nk_ui_screen screen) {
 
 static void update_tabs(void) {
     int active = tab_of(s_ui.current);
-    bool hide_bar = (s_ui.current == NK_UI_TRACKING);
+    bool hide_bar = s_ui.current == NK_UI_TRACKING || s_ui.current == NK_UI_ALARM_RINGING;
     if (s_ui.tabbar != NULL) {
         lv_obj_set_hidden(s_ui.tabbar, hide_bar);
     }
@@ -90,9 +131,13 @@ static void update_tabs(void) {
 
 static void build_screen(nk_ui_screen screen, int32_t scroll_y) {
     static void (*const k_build[NK_UI_SCREEN_COUNT])(lv_obj_t *) = {
-        nk_build_home,    nk_build_record_day,      nk_build_record_week,    nk_build_record_detail,
-        nk_build_night,   nk_build_tracking,        nk_build_alarm_settings, nk_build_settings,
-        nk_build_bedroom, nk_build_curtain_connect, nk_build_automode_setup, nk_build_debug,
+        nk_build_home,           nk_build_record_day,
+        nk_build_record_week,    nk_build_record_detail,
+        nk_build_night,          nk_build_tracking,
+        nk_build_alarm_settings, nk_build_settings,
+        nk_build_bedroom,        nk_build_curtain_connect,
+        nk_build_automode_setup, nk_build_debug,
+        nk_build_alarm_ringing,
     };
     if ((int)screen < 0 || (int)screen >= (int)NK_UI_SCREEN_COUNT || s_ui.page == NULL) {
         return;
@@ -148,6 +193,14 @@ nk_ui_screen nk_ui_current(void) {
 bool nk_ui_back(void) {
     if (nk_modal_is_open()) {
         nk_modal_close();
+        return true;
+    }
+    // 鳴動中は、戻る操作で停止や画面終了を行わない。
+    if (s_ui.current == NK_UI_ALARM_RINGING) {
+        if (nk_ui_alarm_ringing_is_active())
+            return false;
+
+        nk_ui_open(NK_UI_HOME);
         return true;
     }
     if (s_ui.current == NK_UI_TRACKING) {
@@ -210,6 +263,7 @@ static void build_tabbar(lv_obj_t *root) {
     lv_obj_set_style_pad_column(bar, 0, 0);
     lv_obj_set_style_bg_color(bar, NK_TABBAR, 0);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+
     lv_obj_set_style_border_side(bar, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_style_border_width(bar, 1, 0);
     lv_obj_set_style_border_color(bar, NK_CARD_2, 0);
@@ -226,6 +280,11 @@ static void build_tabbar(lv_obj_t *root) {
 }
 
 void nk_ui_init(void) {
+    // 操作先とアラーム設定の状態を初期化する。
+    nk_ui_set_platform_actions(NULL);
+    nk_ui_alarm_reset_settings();
+    nk_ui_alarm_ringing_reset();
+
     memset(&s_ui, 0, sizeof(s_ui));
     (void)nk_events_init();
     nk_app_state_init();
@@ -253,11 +312,17 @@ void nk_ui_init(void) {
     nk_ui_open(NK_UI_HOME);
 }
 
+// UIと接続先を解除し、状態管理・自動モード・カーテンを終了する。
 void nk_ui_deinit(void) {
+    nk_ui_sound_shutdown(); // 画面やSDLを解放する前に、音声と更新用タイマーを終了する。
     nk_modal_close();
-    if (s_ui.page != NULL) {
+    nk_ui_alarm_ringing_reset();
+    nk_ui_set_platform_actions(NULL);
+    nk_ui_alarm_detach_database();
+
+    if (s_ui.page != NULL)
         lv_obj_clean(lv_screen_active());
-    }
+
     nk_app_state_deinit();
     nk_automode_deinit();
     nk_curtain_deinit();
@@ -473,7 +538,8 @@ void nk_record_toggle(lv_obj_t *parent, bool week) {
     }
 }
 
-/* ---------------------------------------------------------------- UX-7 共通トップバナー */
+/* ---------------------------------------------------------------- UX-7
+ * 共通トップバナー */
 
 static void on_banner_retry_analysis(lv_event_t *e) {
     (void)e;

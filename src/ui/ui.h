@@ -20,8 +20,22 @@ typedef enum nk_ui_screen {
     NK_UI_CURTAIN_CONNECT, /* BR-02 カーテンをつなぐ */
     NK_UI_AUTOMODE_SETUP,  /* BR-03 自動モードを有効にする */
     NK_UI_DEBUG,           /* PC デバッグ設定（ADR-0011） */
+    NK_UI_ALARM_RINGING,   /* NT-03 アラーム鳴動中 */
     NK_UI_SCREEN_COUNT
 } nk_ui_screen;
+
+typedef void (*nk_ui_action_callback)(void *userdata);
+
+typedef struct nk_ui_platform_actions {
+    const char *measurement_label;
+    nk_ui_action_callback open_measurement;
+    nk_ui_action_callback open_data;
+    void *userdata;
+} nk_ui_platform_actions;
+
+/* UI初期化後に設定する。文字列とuserdataは解除まで呼び出し元で保持する。NULLで解除。
+ */
+void nk_ui_set_platform_actions(const nk_ui_platform_actions *actions);
 
 /* 表示先（lv_display）を作り、nk_theme_init を呼んだあとで呼ぶ。ホームを開く */
 void nk_ui_init(void);
@@ -30,13 +44,15 @@ void nk_ui_deinit(void);
 void nk_ui_open(nk_ui_screen screen);
 nk_ui_screen nk_ui_current(void);
 
-/* 現在の画面を再描画する（イベント受信時など） */
+/* 状態の変化を反映するため、現在の画面を再描画する。 */
 void nk_ui_refresh(void);
 
-/* SDL イベントループから呼ぶ。コンポーネントからの状態通知を受け取り画面を更新する */
+/* SDLイベントから状態通知を受け取り、必要に応じて画面を更新する。 */
 bool nk_ui_handle_sdl_event(const void *sdl_event);
 
-/* 一つ上の画面へ戻る（日別の詳細→睡眠記録、寝室→設定、カーテン接続→寝室等）。戻る先がなければ false
+/*
+ * 日別の詳細から睡眠記録、寝室から設定など、一つ上の画面へ戻る。
+ * 戻る操作を処理した場合はtrue、処理しなかった場合はfalseを返す。
  */
 bool nk_ui_back(void);
 

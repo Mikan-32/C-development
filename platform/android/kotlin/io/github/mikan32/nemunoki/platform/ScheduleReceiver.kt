@@ -19,15 +19,16 @@ class ScheduleReceiver : BroadcastReceiver() {
         }
     }
 
+    /** 保存済みの予約と照合し、取り消された予約や古い配信では鳴らさない。 */
     private fun onFire(context: Context, intent: Intent) {
         val id = intent.getIntExtra(Scheduler.EXTRA_ID, -1)
         val kind = intent.getIntExtra(Scheduler.EXTRA_KIND, -1)
-        val entry = Scheduler.take(context, id)
-        if (kind == NativeBridge.SCHED_ALARM) {
-            val snooze = entry?.let { it.flags and NativeBridge.SCHED_FLAG_SNOOZE != 0 } ?: true
-            Notifications.showAlarm(context, id, entry?.title, entry?.body, entry?.timeoutMs ?: 0, snooze)
+        val entry = Scheduler.take(context, id, kind) ?: return
+        if (entry.kind == NativeBridge.SCHED_ALARM) {
+            val snooze = entry.flags and NativeBridge.SCHED_FLAG_SNOOZE != 0
+            Notifications.showAlarm(context, id, entry.title, entry.body, entry.timeoutMs, snooze)
         }
-        runInBackground { NativeBridge.onScheduled(id, kind) }
+        runInBackground { NativeBridge.onScheduled(id, entry.kind) }
     }
 
     private fun onButton(context: Context, intent: Intent) {
