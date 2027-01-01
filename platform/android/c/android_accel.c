@@ -362,18 +362,32 @@ void nk_android_accel_request_user_stop(void) {
     nk_android_accel_request_stop();
 }
 
+// アラーム操作で計測終了を依頼する。既に指定された終了理由は上書きしない。
+void nk_android_accel_request_alarm_stop(void) {
+    int expected = NK_SESSION_END_SERVICE_KILLED;
+    (void)atomic_compare_exchange_strong(&stop_reason, &expected, NK_SESSION_END_ALARM_STOP);
+    nk_android_accel_request_stop();
+}
+
 bool nk_android_accel_is_active(void) {
     return !atomic_load(&worker_finished);
 }
 
+// 終了要求がなければ利用者の終了として扱い、指定済みの終了理由を保って待つ。
 nk_result nk_android_accel_shutdown(void) {
-    nk_android_accel_request_user_stop();
+    if (!atomic_load(&stop_requested)) {
+        int expected = NK_SESSION_END_SERVICE_KILLED;
+        (void)atomic_compare_exchange_strong(&stop_reason, &expected, NK_SESSION_END_USER_STOP);
+        nk_android_accel_request_stop();
+    }
+
     if (joinable) {
-        if (pthread_join(worker_thread, NULL) != 0) {
+        if (pthread_join(worker_thread, NULL) != 0)
             return NK_ERROR_IO;
-        }
+
         joinable = false;
     }
+
     return (nk_result)atomic_load(&worker_result);
 }
 

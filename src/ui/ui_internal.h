@@ -67,8 +67,17 @@ void nk_header(lv_obj_t *parent, const char *back, const char *title);
 void nk_record_toggle(lv_obj_t *parent, bool week);
 void nk_on_click_open(lv_obj_t *obj, nk_ui_screen screen);
 
-/* UX-7：画面上部の最優先バナー（1 つだけ）を描画する */
+// 実機用の計測操作を接続できた場合はtrue、未登録ならfalseを返す。
+bool nk_bind_measurement_action(lv_obj_t *button);
+
+/* データ管理の操作先が登録されていれば呼び出し、trueを返す。 */
+bool nk_dispatch_data_action(void);
+
+/* UX-7で優先度が最も高いバナーを、画面上部に一つだけ描画する。 */
 void nk_ui_render_top_banner(lv_obj_t *page, nk_ui_screen screen);
+
+/* NT-03のアラーム鳴動画面を組み立てる。*/
+void nk_build_alarm_ringing(lv_obj_t *page);
 
 /* 各画面。page はスクロールする縦並びの入れ物 */
 void nk_build_home(lv_obj_t *page);

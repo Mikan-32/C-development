@@ -401,6 +401,28 @@ nk_result nk_data_create_schema(nk_data *data) {
         "); "
         "CREATE INDEX IF NOT EXISTS feedback_rule_shown ON feedback(rule_id,shown_ms); ";
 
+    /* 設定は1組だけ保存する。数値の型と範囲をDB側でも制限する。 */
+    static const char *alarm_settings_sql =
+        "CREATE TABLE IF NOT EXISTS alarm_settings ("
+        "id INTEGER PRIMARY KEY CHECK(id=1),"
+        "weekday_enabled INTEGER NOT NULL CHECK(typeof(weekday_enabled)='integer' AND "
+        "weekday_enabled IN (0,1)),"
+        "weekday_hour INTEGER NOT NULL CHECK(typeof(weekday_hour)='integer' AND weekday_hour "
+        "BETWEEN 0 AND 23),"
+        "weekday_minute INTEGER NOT NULL CHECK(typeof(weekday_minute)='integer' AND weekday_minute "
+        "BETWEEN 0 AND 59),"
+        "weekend_enabled INTEGER NOT NULL CHECK(typeof(weekend_enabled)='integer' AND "
+        "weekend_enabled IN (0,1)),"
+        "weekend_hour INTEGER NOT NULL CHECK(typeof(weekend_hour)='integer' AND weekend_hour "
+        "BETWEEN 0 AND 23),"
+        "weekend_minute INTEGER NOT NULL CHECK(typeof(weekend_minute)='integer' AND weekend_minute "
+        "BETWEEN 0 AND 59),"
+        "snooze_min INTEGER NOT NULL CHECK(typeof(snooze_min)='integer' AND snooze_min IN "
+        "(5,10,15)),"
+        "max_count INTEGER NOT NULL CHECK(typeof(max_count)='integer' AND max_count BETWEEN 0 AND "
+        "5)"
+        ");";
+
     nk_result result;
 
     if (data == NULL || data->database == NULL) {
@@ -418,7 +440,7 @@ nk_result nk_data_create_schema(nk_data *data) {
 
     int version = 0;
     result = read_schema_version(data, &version);
-    if (result == NK_OK && (version < 0 || version > 2)) {
+    if (result == NK_OK && (version < 0 || version > 3)) {
         set_error(data, "Unsupported database schema version");
         result = NK_ERROR_FORMAT;
     }
@@ -432,7 +454,10 @@ nk_result nk_data_create_schema(nk_data *data) {
         result = execute_sql(data, feedback_sql);
     }
     if (result == NK_OK) {
-        result = execute_sql(data, "PRAGMA user_version = 2; COMMIT;");
+        result = execute_sql(data, alarm_settings_sql);
+    }
+    if (result == NK_OK) {
+        result = execute_sql(data, "PRAGMA user_version = 3; COMMIT;");
     }
 
     if (result != NK_OK) {

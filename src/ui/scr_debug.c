@@ -5,9 +5,73 @@
 #include "nk_app_state.h"
 #include "nk_ux7.h"
 #include "nk_widgets.h"
+#include "ui_alarm_ringing.h"
 #include "ui_internal.h"
 
 #include <stdio.h>
+
+#if !defined(__ANDROID__)
+
+// PCの画面確認だけで使うアラーム。実際の音やAndroidの予約は操作しない。
+static nk_alarm s_preview_alarm;
+static bool s_preview_fail_once;
+static bool s_preview_queued;
+
+// 停止成功を模擬し、イベント処理の次の周回でホームへ戻る。
+static void finish_alarm_preview(void *unused) {
+    (void)unused;
+    (void)nk_alarm_stop(&s_preview_alarm);
+    nk_ui_open(NK_UI_HOME);
+    nk_ui_alarm_ringing_reset();
+}
+
+// 停止成功、または1回だけの停止失敗を模擬する。
+static void on_preview_stop_clicked(lv_event_t *event) {
+    (void)event;
+
+    nk_ui_alarm_ringing_set_active_stop_status(true, false);
+
+    if (s_preview_fail_once) {
+        s_preview_fail_once = false;
+        nk_ui_alarm_ringing_set_active_stop_status(false, true);
+        return;
+    }
+
+    // ボタンのイベント処理中に画面を削除しないよう、切り替えを後へ回す。
+    if (lv_async_call(finish_alarm_preview, NULL) != LV_RESULT_OK)
+        nk_ui_alarm_ringing_set_active_stop_status(false, true);
+}
+
+// デバッグ画面のボタン処理が終わってから、鳴動画面を開く。
+static void open_alarm_preview(void *unused) {
+    (void)unused;
+    s_preview_queued = false;
+
+    if (nk_ui_current() != NK_UI_DEBUG || nk_ui_alarm_ringing_is_active())
+        return;
+
+    (void)nk_alarm_stop(&s_preview_alarm);
+
+    if (!nk_alarm_start(&s_preview_alarm, 0))
+        return;
+
+    if (!nk_ui_alarm_ringing_open(&s_preview_alarm, on_preview_stop_clicked, NULL))
+        (void)nk_alarm_stop(&s_preview_alarm);
+}
+
+// 選択された確認モードを保存して、画面を開く処理を予約する。
+static void on_alarm_preview_requested(lv_event_t *event) {
+    if (s_preview_queued || nk_ui_alarm_ringing_is_active())
+        return;
+
+    s_preview_fail_once = lv_event_get_user_data(event) != NULL;
+    s_preview_queued = true;
+
+    if (lv_async_call(open_alarm_preview, NULL) != LV_RESULT_OK)
+        s_preview_queued = false;
+}
+
+#endif
 
 static void on_ff_clicked(lv_event_t *e) {
     int mins = (int)(intptr_t)lv_event_get_user_data(e);
@@ -72,6 +136,17 @@ void nk_build_debug(lv_obj_t *page) {
     nk_app_state_get(&app);
 
     nk_header(page, "設定", "デバッグ設定（UX-7）");
+#if !defined(__ANDROID__)
+    // 鳴動画面の通常動作と、停止失敗後の再操作を確認する。
+    lv_obj_t *alarm_card = nk_card(page);
+    nk_card_title(alarm_card, "アラーム鳴動画面（NT-03）", "PC画面確認用");
+
+    lv_obj_t *normal = nk_button(alarm_card, "鳴動画面を開く", false);
+    lv_obj_add_event_cb(normal, on_alarm_preview_requested, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *failed = nk_button(alarm_card, "停止が1回失敗する画面を開く", false);
+    lv_obj_add_event_cb(failed, on_alarm_preview_requested, LV_EVENT_CLICKED, (void *)(intptr_t)1);
+#endif
 
     /* 1 時刻の早送り（ADR-0011） */
     lv_obj_t *clk_card = nk_card(page);

@@ -75,22 +75,68 @@ static void seed_results(void) {
 
 static void test_fresh_schema_and_repeated_creation(void) {
     TEST_ASSERT_EQUAL_INT(NK_OK, nk_data_create_schema(data));
-    TEST_ASSERT_EQUAL_INT(2, scalar("PRAGMA user_version;"));
+    TEST_ASSERT_EQUAL_INT(3, scalar("PRAGMA user_version;"));
     TEST_ASSERT_EQUAL_INT(2, scalar("SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
                                     "AND name IN ('night_result','feedback');"));
     TEST_ASSERT_EQUAL_INT(NK_OK, nk_data_create_schema(data));
-    TEST_ASSERT_EQUAL_INT(2, scalar("PRAGMA user_version;"));
+    TEST_ASSERT_EQUAL_INT(3, scalar("PRAGMA user_version;"));
 }
 
 static void test_version_one_upgrade_preserves_recordings(void) {
     seed_recording();
     sql("DROP TABLE feedback; DROP TABLE night_result; PRAGMA user_version=1;");
     TEST_ASSERT_EQUAL_INT(NK_OK, nk_data_create_schema(data));
-    TEST_ASSERT_EQUAL_INT(2, scalar("PRAGMA user_version;"));
+    TEST_ASSERT_EQUAL_INT(3, scalar("PRAGMA user_version;"));
     TEST_ASSERT_EQUAL_INT(1, scalar("SELECT COUNT(*) FROM session;"));
     TEST_ASSERT_EQUAL_INT(1, scalar("SELECT COUNT(*) FROM epoch;"));
     TEST_ASSERT_EQUAL_INT(1, scalar("SELECT COUNT(*) FROM event;"));
     seed_results();
+}
+
+/* 版2からの更新で、既存の計測と分析結果を保持して設定テーブルを作る。 */
+static void test_version_two_upgrade_preserves_results(void) {
+    seed_recording();
+    seed_results();
+    sql("DROP TABLE alarm_settings; PRAGMA user_version=2;");
+    TEST_ASSERT_EQUAL_INT(NK_OK, nk_data_create_schema(data));
+    TEST_ASSERT_EQUAL_INT(3, scalar("PRAGMA user_version;"));
+    TEST_ASSERT_EQUAL_INT(1, scalar("SELECT COUNT(*) FROM session;"));
+    TEST_ASSERT_EQUAL_INT(1, scalar("SELECT COUNT(*) FROM epoch;"));
+    TEST_ASSERT_EQUAL_INT(1, scalar("SELECT COUNT(*) FROM event;"));
+    TEST_ASSERT_EQUAL_INT(1, scalar("SELECT COUNT(*) FROM night_result;"));
+    TEST_ASSERT_EQUAL_INT(1, scalar("SELECT COUNT(*) FROM feedback;"));
+    TEST_ASSERT_EQUAL_INT(0, scalar("SELECT COUNT(*) FROM alarm_settings;"));
+}
+
+/* 設定テーブルの作成だけを拒否し、移行失敗時の原子性を確認できるようにする。 */
+static int deny_alarm_table(void *context, int action, const char *name, const char *argument,
+                            const char *database, const char *source) {
+    (void)context;
+    (void)argument;
+    (void)database;
+    (void)source;
+    return action == SQLITE_CREATE_TABLE && name != NULL && strcmp(name, "alarm_settings") == 0
+               ? SQLITE_DENY
+               : SQLITE_OK;
+}
+
+/* 版3への更新が失敗したら、版2と既存の記録を保持する。 */
+static void test_failed_version_three_upgrade_is_atomic(void) {
+    seed_recording();
+    seed_results();
+    sql("DROP TABLE alarm_settings; PRAGMA user_version=2;");
+    TEST_ASSERT_EQUAL_INT(SQLITE_OK,
+                          sqlite3_set_authorizer(data->database, deny_alarm_table, NULL));
+    nk_result result = nk_data_create_schema(data);
+    TEST_ASSERT_EQUAL_INT(SQLITE_OK, sqlite3_set_authorizer(data->database, NULL, NULL));
+    TEST_ASSERT_EQUAL_INT(NK_ERROR_DATABASE, result);
+    TEST_ASSERT_EQUAL_INT(2, scalar("PRAGMA user_version;"));
+    TEST_ASSERT_EQUAL_INT(1, scalar("SELECT COUNT(*) FROM session;"));
+    TEST_ASSERT_EQUAL_INT(1, scalar("SELECT COUNT(*) FROM night_result;"));
+    TEST_ASSERT_EQUAL_INT(1, scalar("SELECT COUNT(*) FROM feedback;"));
+    TEST_ASSERT_EQUAL_INT(
+        0, scalar("SELECT COUNT(*) FROM sqlite_master WHERE name='alarm_settings';"));
+    TEST_ASSERT_TRUE(sqlite3_get_autocommit(data->database));
 }
 
 static void test_future_version_is_not_downgraded(void) {
@@ -195,6 +241,8 @@ int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_fresh_schema_and_repeated_creation);
     RUN_TEST(test_version_one_upgrade_preserves_recordings);
+    RUN_TEST(test_version_two_upgrade_preserves_results);
+    RUN_TEST(test_failed_version_three_upgrade_is_atomic);
     RUN_TEST(test_future_version_is_not_downgraded);
     RUN_TEST(test_callers_transaction_is_not_rolled_back);
     RUN_TEST(test_failed_upgrade_is_atomic);

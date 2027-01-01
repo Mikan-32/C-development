@@ -5,13 +5,12 @@
 
 #include <stdbool.h>
 
-/* Call prepare/shutdown on the SDL main thread, after checking consent. */
-/* prepare arms a worker; sampling waits for the foreground service to start. */
 nk_result nk_android_accel_prepare(void);
 
-/* Safe from JNI callbacks: requests a stop without waiting for the worker. */
 void nk_android_accel_request_stop(void);
 void nk_android_accel_request_user_stop(void);
+void nk_android_accel_request_alarm_stop(
+    void); // アラームの停止操作で計測終了を依頼する。保存完了は計測スレッドへ任せる。
 bool nk_android_accel_is_active(void);
 nk_result nk_android_accel_shutdown(void);
 const char *nk_android_accel_status(void);

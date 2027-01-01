@@ -3,6 +3,7 @@
 #include "android_recording.h"
 
 #include "android_bridge.h"
+#include "android_night_service.h"
 #include "data_consent.h"
 #include "session.h"
 
@@ -276,6 +277,9 @@ nk_result nk_android_recording_push_second(nk_android_recording *recording,
         return NK_ERROR_NOT_RUNNING;
     }
     input = *second;
+    // 自分で出している音がある秒を、計測側の集計へ伝える。
+    if (nk_android_bridge_sound_audible())
+        input.sound_on = 1;
     power = SDL_GetPowerInfo(NULL, NULL);
     input.charging = power == SDL_POWERSTATE_CHARGING || power == SDL_POWERSTATE_CHARGED;
     return nk_sensing_push_second(recording->sensing, &input);

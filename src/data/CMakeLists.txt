@@ -1,6 +1,7 @@
 include("${PROJECT_SOURCE_DIR}/cmake/SqlCipher.cmake")
 add_library(nk_data STATIC
     data.c
+    data_alarm_settings.c
     data_night_result.c
     data_feedback.c
     data_measurement.c
@@ -13,4 +14,4 @@ add_library(nk_data STATIC
     nk_db.c
 )
 target_include_directories(nk_data PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(nk_data PUBLIC nk_options nk_common sqlcipher::sqlcipher)
+target_link_libraries(nk_data PUBLIC nk_options nk_common nk_alarm sqlcipher::sqlcipher)

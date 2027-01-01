@@ -158,14 +158,16 @@ void nk_app_state_format_clock(int64_t utc_ms, char *out_buf, size_t buf_size) {
     format_hm_from_ms(utc_ms, out_buf, buf_size);
 }
 
+// 電池状態を読み取り、表示に使う値が変わったときだけ通知する。
 void nk_app_state_refresh_battery(void) {
     ensure_init();
+
     lock_state();
     bool overridden = s_state.data.battery_override;
     unlock_state();
-    if (overridden) {
+
+    if (overridden)
         return;
-    }
 
     int secs = -1;
     int pct = -1;
@@ -177,12 +179,19 @@ void nk_app_state_refresh_battery(void) {
     bool low = (ps == SDL_POWERSTATE_ON_BATTERY && pct >= 0 && pct < 20);
 
     lock_state();
+
+    // 同じ電池状態で通知を繰り返すと、画面の再生成が止まらなくなる。
+    bool changed = s_state.data.battery_pct != pct || s_state.data.battery_charging != charging ||
+                   s_state.data.battery_low_warning != low;
+
     s_state.data.battery_pct = pct;
     s_state.data.battery_charging = charging;
     s_state.data.battery_low_warning = low;
+
     unlock_state();
 
-    (void)nk_events_push(NK_EVENT_BATTERY_STATE, pct, low ? 1 : 0);
+    if (changed)
+        (void)nk_events_push(NK_EVENT_BATTERY_STATE, pct, low ? 1 : 0);
 }
 
 void nk_app_state_set_battery_override(bool enabled, int pct, bool charging) {
@@ -580,8 +589,8 @@ nk_ux7_state_id nk_app_state_select_banner(nk_ui_screen screen) {
         return NK_UX7_NONE;
     }
     if (screen == NK_UI_HOME) {
-        /* 優先順：計測中断 ＞ 分析失敗 ＞ 取得失敗 ＞ データ不足 ＞ 正確なアラーム許可 ＞
-         * 自動一時停止 ＞ 保存中・分析中 */
+        /* 優先順：計測中断 ＞ 分析失敗 ＞ 取得失敗 ＞ データ不足 ＞
+         * 正確なアラーム許可 ＞ 自動一時停止 ＞ 保存中・分析中 */
         if (snap.tracking_interrupted_sticky || snap.tracking == NK_TRACK_INTERRUPTED) {
             return NK_UX7_TRACKING_INTERRUPTED;
         }
@@ -738,7 +747,8 @@ void nk_app_state_effective_curtain(nk_curtain_snapshot *out_snap) {
         copy_str(out_snap->device_name, sizeof(out_snap->device_name), "寝室カーテン");
         copy_str(out_snap->masked_token, sizeof(out_snap->masked_token), "…a1b2");
         copy_str(out_snap->status_message, sizeof(out_snap->status_message),
-                 "カーテンにつながりません。ハブの電源とインターネット接続を確かめてください");
+                 "カーテンにつながりません。ハブの電源とインターネット接続を確かめ"
+                 "てください");
         break;
     case NK_UX7_CURTAIN_AUTH:
         out_snap->conn_state = NK_CURTAIN_CONN_DISCONNECTED;

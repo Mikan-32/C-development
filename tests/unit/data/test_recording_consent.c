@@ -1,4 +1,5 @@
 #include "android_bridge.h"
+#include "android_night_service.h"
 #include "android_recording.h"
 #include "data_consent.h"
 #include "nk_db.h"
@@ -88,6 +89,11 @@ nk_result nk_android_bridge_db_key(unsigned char *output, size_t size) {
 
 void nk_android_bridge_clear_key(void *buffer, size_t size) {
     memset(buffer, 0, size);
+}
+
+// この同意テストではサウンドを再生しないため、非再生として扱う。
+bool nk_android_bridge_sound_audible(void) {
+    return false;
 }
 
 static void remove_files(void) {
